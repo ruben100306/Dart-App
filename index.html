@@ -149,6 +149,7 @@
       <button id="undoBtn" class="ghost">↶ Rückgängig</button>
       <button id="sheetBtn" class="ghost">Verlauf</button>
       <button id="statsBtn" class="ghost">Statistik</button>
+      <button id="quitBtn" class="door" aria-label="Spiel abbrechen" title="Spiel abbrechen"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-5"/><path d="M4 21V4.5a1 1 0 0 1 .8-1l7-1.4a1 1 0 0 1 1.2 1V21z"/><circle cx="10" cy="12" r=".9" fill="currentColor"/><path d="M2 21h20"/></svg></button>
     </div>
   </section>
   <section class="inputs">
@@ -166,9 +167,12 @@
     </div>
     <div class="pane hidden" id="pane-darts">
       <div class="mult" id="mult">
-        <button data-m="1" class="on">Single</button><button data-m="2">Double</button><button data-m="3">Triple</button>
+        <button data-m="2">Double</button><button data-m="3">Triple</button>
       </div>
       <div class="nums" id="nums"></div>
+      <div class="bottom2">
+        <button id="dMiss" class="bmiss">Miss</button><button id="dBack" class="bback">↶ Zurück</button>
+      </div>
     </div>
     <div class="pane hidden" id="pane-auto">
       <div class="autowrap">

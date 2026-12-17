@@ -417,6 +417,7 @@ function setMode(m) {
   mode = m; store.set('mode', m);
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.mode === m));
   ['total', 'darts', 'auto'].forEach((x) => $('pane-' + x).classList.toggle('hidden', x !== m));
+  $('game').classList.toggle('m-darts', m === 'darts');
   if (m === 'total' && turn.length && !isBotTurn()) { turn = []; }
   if (m === 'auto') { ensureDetecting(); }
   render();
@@ -466,30 +467,43 @@ function askDarts(min) {
   });
 }
 
-// ----- per-dart input -----
+// ----- per-dart input: 20 numbers + 25, Double/Triple toggles, Miss, Back -----
 function renderNums() {
   const nums = [...Array(20)].map((_, i) => i + 1);
   const mc = mult === 3 ? 'mt' : mult === 2 ? 'md' : '';
-  $('nums').innerHTML = nums.map((n) => `<button data-n="${n}" class="${mc}">${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${n}</button>`).join('') +
-    `<button data-n="25" class="${mult >= 2 ? 'bull' : 'sbull'}">${mult >= 2 ? 'Bull' : '25'}</button><button data-n="0" class="miss">Miss</button><button data-n="board" class="sp">Board</button><button data-n="bk" class="bkd">⌫</button>`;
+  $('nums').innerHTML = nums.map((n) => `<button data-n="${n}">${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${n}</button>`).join('') +
+    `<button data-n="25" class="${mult >= 2 ? 'bull' : 'sbull'}">${mult >= 2 ? 'Bull' : '25'}</button>`;
   $('nums').className = 'nums ' + mc;
+  document.querySelectorAll('#mult button').forEach((x) => x.classList.toggle('on', +x.dataset.m === mult));
 }
 $('mult').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  mult = +b.dataset.m; document.querySelectorAll('#mult button').forEach((x) => x.classList.toggle('on', x === b)); renderNums();
+  mult = mult === +b.dataset.m ? 1 : +b.dataset.m; renderNums();
 };
-$('nums').onclick = async (e) => {
-  const b = e.target.closest('button'); if (!b || isBotTurn() || !match || st.over) return;
-  const n = b.dataset.n;
-  if (n === 'bk') { turn.pop(); return render(); }
-  let t;
-  if (n === 'board') { const r = await openPicker({ title: 'Treffer antippen' }); if (!r) return; t = r.action === 'set' ? r.throw : { ...MISS }; }
-  else if (n === '0') t = { ...MISS };
-  else if (n === '25') t = { m: Math.min(mult, 2), n: 25 };
-  else t = { m: mult, n: +n };
-  if (mult !== 1) { mult = 1; document.querySelectorAll('#mult button').forEach((x) => x.classList.toggle('on', x.dataset.m === '1')); renderNums(); }
+function addDart(t) {
+  if (isBotTurn() || !match || st.over || turn.length >= 3) return;
+  if (mult !== 1) { mult = 1; renderNums(); }
   turn.push({ throw: t, source: 'manual' });
   afterDart();
+}
+$('nums').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const n = +b.dataset.n;
+  addDart(n === 25 ? { m: Math.min(mult, 2), n: 25 } : { m: mult, n });
+};
+$('dMiss').onclick = () => addDart({ ...MISS });
+$('dBack').onclick = () => {
+  if (botBusy) return;
+  if (mult !== 1) { mult = 1; renderNums(); return; }
+  if (turn.length) { turn.pop(); return render(); }
+  $('undoBtn').click();
+};
+$('quitBtn').onclick = () => {
+  if (!match) return;
+  modal(`<h2>Spiel abbrechen?</h2><p>Das Spiel wird beendet. Die bisherigen Würfe zählen trotzdem in die Statistik der Spieler-Accounts.</p><div class="actions"><button class="ghost" id="qNo">Weiterspielen</button><button class="danger" id="qYes">Abbrechen</button></div>`, () => {
+    $('qNo').onclick = closeModal;
+    $('qYes').onclick = () => { saveStats(false); closeModal(); match = null; turn = []; store.del('match'); show('home'); };
+  });
 };
 // Called after a dart was added/changed. Auto-commits in manual mode.
 function afterDart() {
@@ -998,6 +1012,7 @@ async function remoteMode(code) {
 renderNums();
 document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.mode === mode));
 ['total', 'darts', 'auto'].forEach((x) => $('pane-' + x).classList.toggle('hidden', x !== mode));
+$('game').classList.toggle('m-darts', mode === 'darts');
 renderCamStrip();
 if (params.get('cam')) remoteMode(params.get('cam').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 else {
