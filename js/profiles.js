@@ -78,7 +78,7 @@ export function summary(pid) {
     darts, s180: sum((r) => r.s180), s140: sum((r) => r.s140), s100: sum((r) => r.s100),
     highFinish: Math.max(0, ...h.map((r) => r.highFinish || 0)), high: Math.max(0, ...h.map((r) => r.high || 0)),
     checkouts: sum((r) => r.checkouts), coAttempts: sum((r) => r.coAttempts),
-    bestLeg: Math.min(...h.map((r) => r.bestLeg || 999)) === 999 ? 0 : Math.min(...h.map((r) => r.bestLeg || 999)),
+    bestLeg: h.reduce((m, r) => (r.bestLeg && (!m || r.bestLeg < m) ? r.bestLeg : m), 0),
     trend: h.slice(-30).map((r) => ({ avg: r.avg, date: r.date, won: r.won })),
     recent: h.slice(-15).reverse(), hits, pts: pts.slice(-1500),
   };
