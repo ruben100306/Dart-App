@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dartapp</title>
+<meta name="claude:search" content="Dart-Scorer für 301 und 501 im 1-gegen-1 mit großen Restpunkten, Checkout-Wegen, Statistik und KI-Gegner in sieben Stufen. Punkte tippt man als Summe oder Dart für Dart ein. Dunkle Tablet-Ansicht in Dartboard-Farben, mit Kamera-Autoscore, der aus Korrekturen lernt.">
+<meta name="description" content="Dart-Scorer für 501/301 mit 1-gegen-1-Ansicht, Checkout-Wegen, KI-Bot und Kamera-Autoscore, der aus Korrekturen lernt.">
+<meta name="theme-color" content="#0e1411">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Barlow:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <button class="brand" id="goHome" aria-label="Start">
+    <svg viewBox="0 0 40 40" width="30" height="30" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="#1d8a4b"/><circle cx="20" cy="20" r="14" fill="#efe3c4"/><circle cx="20" cy="20" r="9" fill="#d62f2f"/><circle cx="20" cy="20" r="3.5" fill="#111"/></svg>
+    <span>Dartapp</span>
+  </button>
+  <nav>
+    <button id="navCams" class="nav">Kameras <i id="camDot" class="dot"></i></button>
+    <button id="navModel" class="nav">Modell</button>
+    <button id="navFull" class="nav icon" aria-label="Vollbild">⛶</button>
+  </nav>
+</header>
+
+<!-- ============ START ============ -->
+<main id="home" class="screen">
+  <section class="hero">
+    <h1>Neues Spiel</h1>
+    <p class="sub">Wähle Modus und Gegner. Punkte tippst du ein oder lässt sie die Kamera zählen.</p>
+  </section>
+  <form id="setup" class="setup">
+    <fieldset>
+      <legend>Spiel</legend>
+      <div class="seg" id="startSeg">
+        <label><input type="radio" name="start" value="301"><span>301</span></label>
+        <label><input type="radio" name="start" value="501" checked><span>501</span></label>
+        <label><input type="radio" name="start" value="701"><span>701</span></label>
+        <label><input type="radio" name="start" value="custom"><span>Eigene</span></label>
+      </div>
+      <input type="number" id="customStart" min="21" max="9999" value="1001" class="hidden" aria-label="Eigene Startpunktzahl">
+    </fieldset>
+    <fieldset>
+      <legend>Check-out</legend>
+      <div class="seg">
+        <label><input type="radio" name="out" value="double" checked><span>Double Out</span></label>
+        <label><input type="radio" name="out" value="single"><span>Single Out</span></label>
+        <label><input type="radio" name="out" value="master"><span>Master Out</span></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Check-in</legend>
+      <div class="seg">
+        <label><input type="radio" name="in" value="straight" checked><span>Straight In</span></label>
+        <label><input type="radio" name="in" value="double"><span>Double In</span></label>
+      </div>
+    </fieldset>
+    <fieldset class="row2">
+      <label>Legs (First to)<input type="number" id="legs" min="1" max="21" value="3"></label>
+      <label>Sets (0 = ohne)<input type="number" id="sets" min="0" max="13" value="0"></label>
+    </fieldset>
+    <fieldset class="players">
+      <legend>Spieler</legend>
+      <div class="pcard">
+        <input id="p1name" value="Spieler 1" maxlength="18" aria-label="Name Spieler 1">
+        <span class="tag">Mensch</span>
+      </div>
+      <div class="pcard">
+        <input id="p2name" value="Spieler 2" maxlength="18" aria-label="Name Spieler 2">
+        <div class="seg small" id="p2type">
+          <label><input type="radio" name="p2" value="human" checked><span>Mensch</span></label>
+          <label><input type="radio" name="p2" value="bot"><span>KI-Bot</span></label>
+        </div>
+      </div>
+      <div id="botBox" class="botbox hidden">
+        <div class="botlevels" id="botLevels"></div>
+        <p class="hint" id="botHint"></p>
+      </div>
+      <label class="check"><input type="checkbox" id="p2starts"> Spieler 2 beginnt</label>
+    </fieldset>
+    <fieldset>
+      <legend>Extras</legend>
+      <label class="check"><input type="checkbox" id="optCaller" checked> Ansager (Sprachausgabe der Punkte)</label>
+      <label class="check"><input type="checkbox" id="optAuto"> Mit Kamera-Autoscore starten</label>
+      <label class="check"><input type="checkbox" id="optAutoConfirm" checked> Aufnahme automatisch bestätigen, wenn Darts gezogen werden</label>
+    </fieldset>
+    <div class="actions">
+      <button type="submit" class="primary big">Spiel starten</button>
+      <button type="button" id="resumeBtn" class="ghost big hidden">Letztes Spiel fortsetzen</button>
+    </div>
+  </form>
+</main>
+
+<!-- ============ GAME ============ -->
+<main id="game" class="screen hidden">
+  <section class="score" id="scoreboard"></section>
+  <section class="turnbar">
+    <div class="slots" id="slots"></div>
+    <div class="turnactions">
+      <button id="undoBtn" class="ghost">↶ Rückgängig</button>
+      <button id="statsBtn" class="ghost">Statistik</button>
+    </div>
+  </section>
+  <section class="inputs">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-mode="total" class="tab on">Summe</button>
+      <button role="tab" data-mode="darts" class="tab">Einzeldarts</button>
+      <button role="tab" data-mode="auto" class="tab">Autoscore</button>
+    </div>
+    <div class="pane" id="pane-total">
+      <div class="keypadwrap">
+        <div class="display"><span id="typed">0</span><small id="typedHint"></small></div>
+        <div class="keypad" id="keypad"></div>
+        <div class="quick" id="quick"></div>
+      </div>
+    </div>
+    <div class="pane hidden" id="pane-darts">
+      <div class="mult" id="mult">
+        <button data-m="1" class="on">Single</button><button data-m="2">Double</button><button data-m="3">Triple</button>
+      </div>
+      <div class="nums" id="nums"></div>
+    </div>
+    <div class="pane hidden" id="pane-auto">
+      <div class="autowrap">
+        <div class="camstrip" id="camStrip"></div>
+        <div class="autoside">
+          <p class="autostatus" id="autoStatus">Kamera nicht aktiv.</p>
+          <div class="autobtns">
+            <button id="autoConfirm" class="primary">Aufnahme bestätigen</button>
+            <button id="autoAdd" class="ghost">+ Dart fehlt</button>
+            <button id="autoClear" class="ghost">Darts gezogen</button>
+          </div>
+          <p class="hint">Tippe auf einen erkannten Dart, um ihn zu korrigieren. Jede Korrektur trainiert das Modell.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ============ CAMERAS ============ -->
+<main id="cams" class="screen hidden">
+  <section class="hero"><h1>Kameras</h1><p class="sub">Eine Kamera reicht, zwei sind genauer. Das Handy wird über den QR-Code zur zweiten Kamera.</p></section>
+  <div class="camgrid">
+    <article class="camcard">
+      <h2>Kamera 1 · dieses Gerät</h2>
+      <div class="vid"><video id="vLocal" playsinline muted></video><canvas class="ov" id="ovLocal"></canvas></div>
+      <div class="row">
+        <select id="camSelect" aria-label="Kamera wählen"></select>
+        <button id="camStart" class="primary">Starten</button>
+        <button id="camStop" class="ghost">Stopp</button>
+      </div>
+      <div class="row">
+        <button id="calLocal" class="ghost">Kalibrieren</button>
+        <span class="status" id="stLocal">aus</span>
+      </div>
+    </article>
+    <article class="camcard">
+      <h2>Kamera 2 · Handy</h2>
+      <div class="vid"><video id="vRemote" playsinline muted></video><canvas class="ov" id="ovRemote"></canvas>
+        <div class="qr" id="qrBox"><div id="qr"></div><p>Mit dem Handy scannen<br><b id="pairCode"></b></p></div>
+      </div>
+      <div class="row">
+        <button id="copyLink" class="ghost">Link kopieren</button>
+        <button id="newCode" class="ghost">Neuer Code</button>
+        <button id="calRemote" class="ghost">Kalibrieren</button>
+      </div>
+      <div class="row"><span class="status" id="stRemote">wartet</span></div>
+      <p class="hint small" id="pairLink"></p>
+    </article>
+  </div>
+  <section class="tips">
+    <h2>So klappt die Erkennung</h2>
+    <ol>
+      <li>Kamera seitlich-vorne aufstellen, etwa 40 bis 70 cm vom Board, ganzes Board im Bild. Die zweite Kamera von der anderen Seite.</li>
+      <li>Gleichmäßiges Licht, möglichst ein Ring-Licht. Kamera nicht mehr bewegen nach dem Kalibrieren.</li>
+      <li>Kalibrieren: Tippe der Reihe nach auf die Außenkante des Doppelrings in der Mitte von 20, 6, 3 und 11. Die Linien müssen auf dem Board liegen.</li>
+      <li>Im Spiel: Ein Dart nach dem anderen werfen. Fehler antippen und richtigstellen – das Modell lernt daraus.</li>
+    </ol>
+    <label class="slider">Empfindlichkeit (wird automatisch angepasst)
+      <input type="range" id="sens" min="10" max="95" value="50"></label>
+    <p class="hint" id="camDebug"></p>
+  </section>
+</main>
+
+<!-- ============ MODEL ============ -->
+<main id="model" class="screen hidden">
+  <section class="hero"><h1>Lernendes Modell</h1><p class="sub" id="modelSub"></p></section>
+  <div class="modelgrid">
+    <div class="kpi"><b id="mAcc">–</b><span>Trefferquote, letzte 50 Darts</span></div>
+    <div class="kpi"><b id="mTotal">0</b><span>Darts gelernt</span></div>
+    <div class="kpi"><b id="mErr">–</b><span>Restfehler (mm)</span></div>
+  </div>
+  <section class="curvebox"><h2>Lernkurve (je 20 Darts)</h2><div class="curve" id="mCurve"></div></section>
+  <section class="curvebox"><h2>Kameras</h2><div id="mCams"></div></section>
+  <div class="actions">
+    <button id="mExport" class="ghost">Modell exportieren</button>
+    <label class="ghost filebtn">Modell importieren<input type="file" id="mImport" accept="application/json,.json"></label>
+    <button id="mReset" class="danger">Zurücksetzen</button>
+  </div>
+</main>
+
+<!-- ============ PHONE CAMERA MODE ============ -->
+<main id="remote" class="screen hidden">
+  <section class="hero"><h1>Handy-Kamera</h1><p class="sub" id="rStatus">Starte Kamera …</p></section>
+  <div class="vid big"><video id="vPhone" playsinline muted autoplay></video></div>
+  <div class="actions">
+    <button id="rStart" class="primary big">Kamera starten</button>
+    <button id="rFlip" class="ghost">Kamera wechseln</button>
+  </div>
+  <p class="hint">Handy fest aufstellen und das Board ganz ins Bild nehmen. Bildschirm bleibt an, solange diese Seite offen ist.</p>
+</main>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="sheet" id="sheet"></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="js/vendor/peerjs.min.js" defer></script>
+<script src="js/vendor/qrcode.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,59 @@
+<!DOCTYPE html><html><body><canvas id="c" width="960" height="720"></canvas>
+<script type="module">
+import { boardSVG, segmentAt, label, aimPoint } from '../js/board.js';
+import { Detector, calibrationMatrices, apply, CAL_TARGETS } from '../js/vision.js';
+import { Learner } from '../js/learn.js';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const img = new Image();
+img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(boardSVG().replace('<svg ', '<svg width="920" height="920" '));
+await img.decode();
+// camera view: affine-ish perspective approximated by setTransform (skew + vertical squash)
+const T = { a: 1.0, b: 0.08, c: -0.15, d: 0.78, e: 480, f: 360 }; // board mm -> px (y up flipped below)
+const S = 1.35; // px per mm
+const toPx = (x, y) => ({ x: T.e + S * (T.a * x + T.c * -y), y: T.f + S * (T.b * x + T.d * -y) });
+const darts = [];
+function draw(extraNoise = 0) {
+  ctx.fillStyle = '#556'; ctx.fillRect(0, 0, 960, 720);
+  ctx.setTransform(S * T.a, S * T.b, S * T.c, S * T.d, T.e, T.f);
+  ctx.drawImage(img, -230, -230, 460, 460);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (const d of darts) {
+    const p = toPx(d.x, d.y), dir = d.dir;
+    const q = { x: p.x + dir.x * 110, y: p.y + dir.y * 110 };
+    ctx.strokeStyle = '#c8c8c8'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + dir.x * 25, p.y + dir.y * 25); ctx.stroke();
+    ctx.strokeStyle = '#8a8a8a'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(p.x + dir.x * 25, p.y + dir.y * 25); ctx.lineTo(p.x + dir.x * 80, p.y + dir.y * 80); ctx.stroke();
+    ctx.fillStyle = '#19f'; ctx.beginPath(); ctx.moveTo(p.x + dir.x * 80, p.y + dir.y * 80);
+    ctx.lineTo(q.x - dir.y * 18, q.y + dir.x * 18); ctx.lineTo(q.x + dir.y * 18, q.y - dir.x * 18); ctx.fill();
+  }
+  const id = ctx.getImageData(0, 0, 960, 720), D = id.data;
+  for (let i = 0; i < D.length; i += 4) { const n = (Math.random() - 0.5) * 10; D[i] += n; D[i + 1] += n; D[i + 2] += n; }
+  ctx.putImageData(id, 0, 0);
+}
+const fakeVideo = cv; Object.defineProperty(cv, 'videoWidth', { get: () => 960 }); Object.defineProperty(cv, 'videoHeight', { get: () => 720 });
+const pts = CAL_TARGETS.map((t) => { const p = toPx(t.x, t.y); return { x: p.x / 960 + (Math.random() - .5) * 0.004, y: p.y / 720 + (Math.random() - .5) * 0.004 }; });
+const cal = calibrationMatrices(pts);
+const det = new Detector(); det.setCalibration(cal);
+const learner = new Learner(); learner.reset();
+let results = [], ok = 0, n = 0, errSum = 0;
+for (let round = 0; round < 40; round++) {
+  darts.length = 0; draw(); det.process(fakeVideo); det.process(fakeVideo); det.process(fakeVideo);
+  for (let k = 0; k < 3; k++) {
+    const targets = [{m:3,n:20},{m:1,n:20},{m:3,n:19},{m:2,n:16},{m:1,n:5},{m:1,n:1},{m:2,n:25},{m:3,n:18}];
+    const a = aimPoint(targets[(round * 3 + k) % targets.length]);
+    const t = { x: a.x + (Math.random() - .5) * 14, y: a.y + (Math.random() - .5) * 14 };
+    const ang = -2.2 + (Math.random() - .5) * 0.6;
+    darts.push({ ...t, dir: { x: Math.cos(ang), y: Math.sin(ang) } });
+    let ev = null;
+    for (let f = 0; f < 6 && !ev?.type?.startsWith('dart'); f++) { draw(); ev = det.process(fakeVideo); }
+    n++;
+    if (ev?.type === 'dart') {
+      const fused = learner.fuse([{ cam: 'local', x: ev.x, y: ev.y, ax: ev.ax, ay: ev.ay, conf: ev.conf }]);
+      const e = Math.hypot(fused.x - t.x, fused.y - t.y); errSum += e;
+      const good = label(segmentAt(fused.x, fused.y)) === label(segmentAt(t.x, t.y)); ok += good;
+      const tp = toPx(t.x, t.y); results.push(`px tip ${(tp.x/2).toFixed(0)},${(tp.y/2).toFixed(0)} got ${ev.px.x.toFixed(0)},${ev.px.y.toFixed(0)} size ${ev.px.size} | ${label(segmentAt(t.x, t.y))} -> ${label(segmentAt(fused.x, fused.y))} err ${e.toFixed(1)}mm conf ${ev.conf.toFixed(2)}`);
+      learner.learn([{ cam: 'local', x: ev.x, y: ev.y, ax: ev.ax, ay: ev.ay, conf: ev.conf }], t, !good);
+    } else results.push('missed: ' + JSON.stringify(ev) + ' ' + JSON.stringify(det.debug));
+  }
+}
+window.RESULT = { ok, n, meanErr: errSum / n, results, stats: learner.stats(), blocks: results.map(r=>+(r.match(/err ([\d.]+)mm/)||[0,NaN])[1]).reduce((a,e,i)=>{(a[i/20|0] ||= []).push(e);return a},[]).map(b=>(b.filter(x=>x==x).reduce((s,x)=>s+x,0)/b.length).toFixed(1)) };
+</script></body></html>
