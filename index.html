@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Dartapp</title>
 <meta name="claude:search" content="Dart-Scorer für 301 und 501 im 1-gegen-1 mit großen Restpunkten, Checkout-Wegen, Statistik und KI-Gegner in sieben Stufen. Punkte tippt man als Summe oder Dart für Dart ein. Dunkle Tablet-Ansicht in Dartboard-Farben, mit Kamera-Autoscore, der aus Korrekturen lernt.">
 <meta name="description" content="Dart-Scorer für 501/301 mit 1-gegen-1-Ansicht, Checkout-Wegen, KI-Bot und Kamera-Autoscore, der aus Korrekturen lernt.">
@@ -20,7 +20,10 @@
     <svg viewBox="0 0 40 40" width="30" height="30" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="#1d8a4b"/><circle cx="20" cy="20" r="14" fill="#efe3c4"/><circle cx="20" cy="20" r="9" fill="#d62f2f"/><circle cx="20" cy="20" r="3.5" fill="#111"/></svg>
     <span>Dartapp</span>
   </button>
-  <nav>
+  <nav class="scrollnav">
+    <button id="navHome" class="nav">Start</button>
+    <button id="navPlayers" class="nav">Spieler</button>
+    <button id="navTrain" class="nav">Training</button>
     <button id="navCams" class="nav">Kameras <i id="camDot" class="dot"></i></button>
     <button id="navModel" class="nav">Modell</button>
     <button id="navFull" class="nav icon" aria-label="Vollbild">⛶</button>
@@ -29,11 +32,47 @@
 
 <!-- ============ START ============ -->
 <main id="home" class="screen">
-  <section class="hero">
-    <h1>Neues Spiel</h1>
-    <p class="sub">Wähle Modus und Gegner. Punkte tippst du ein oder lässt sie die Kamera zählen.</p>
+  <section class="dashhero">
+    <div>
+      <h1>Game on.</h1>
+      <p class="sub" id="dashSub">Tippe deine Punkte ein, spiel gegen Freunde oder die KI und verfolge deinen Average über jedes Spiel.</p>
+      <div class="actions">
+        <button id="dNew" class="primary big">Neues Spiel</button>
+        <button id="dResume" class="ghost big hidden">Weiterspielen</button>
+        <button id="dTrain" class="ghost big">Training</button>
+      </div>
+      <div class="quickstart" id="quickStart"></div>
+    </div>
+    <div class="dashboard-board" id="dashBoard"></div>
   </section>
+  <section class="dashsec">
+    <div class="sechead"><h2 id="dashWho">Deine Zahlen</h2><select id="dashPlayer" aria-label="Spieler für das Dashboard"></select></div>
+    <div class="kpis" id="dashKpis"></div>
+  </section>
+  <section class="dashgrid">
+    <article class="card"><h3>Average-Verlauf</h3><div id="dashTrend" class="trend"></div></article>
+    <article class="card"><h3>Letzte Spiele</h3><div id="dashRecent"></div></article>
+  </section>
+  <section class="dashgrid">
+    <article class="card"><h3>Bestenliste (Average)</h3><div id="dashBoardList"></div></article>
+    <article class="card"><h3>Rekorde</h3><div id="dashRecords"></div></article>
+  </section>
+</main>
+
+<!-- ============ SETUP ============ -->
+<main id="setupScr" class="screen hidden">
+  <section class="hero"><h1>Neues Spiel</h1><p class="sub">Spieler wählen, Modus einstellen, los.</p></section>
   <form id="setup" class="setup">
+    <fieldset class="players wide">
+      <legend>Spieler (1 bis 4)</legend>
+      <div id="slots2" class="pslots"></div>
+      <div class="row">
+        <button type="button" id="addSlot" class="ghost">+ Spieler</button>
+        <button type="button" id="addBot" class="ghost">+ KI-Bot</button>
+        <button type="button" id="newProfile" class="ghost">Neuen Account anlegen</button>
+      </div>
+      <p class="hint">Allein spielen: einfach nur einen Spieler drin lassen.</p>
+    </fieldset>
     <fieldset>
       <legend>Spiel</legend>
       <div class="seg" id="startSeg">
@@ -62,37 +101,43 @@
     <fieldset class="row2">
       <label>Legs (First to)<input type="number" id="legs" min="1" max="21" value="3"></label>
       <label>Sets (0 = ohne)<input type="number" id="sets" min="0" max="13" value="0"></label>
-    </fieldset>
-    <fieldset class="players">
-      <legend>Spieler</legend>
-      <div class="pcard">
-        <input id="p1name" value="Spieler 1" maxlength="18" aria-label="Name Spieler 1">
-        <span class="tag">Mensch</span>
-      </div>
-      <div class="pcard">
-        <input id="p2name" value="Spieler 2" maxlength="18" aria-label="Name Spieler 2">
-        <div class="seg small" id="p2type">
-          <label><input type="radio" name="p2" value="human" checked><span>Mensch</span></label>
-          <label><input type="radio" name="p2" value="bot"><span>KI-Bot</span></label>
-        </div>
-      </div>
-      <div id="botBox" class="botbox hidden">
-        <div class="botlevels" id="botLevels"></div>
-        <p class="hint" id="botHint"></p>
-      </div>
-      <label class="check"><input type="checkbox" id="p2starts"> Spieler 2 beginnt</label>
+      <label class="span2">Wer beginnt?<select id="starter"></select></label>
     </fieldset>
     <fieldset>
       <legend>Extras</legend>
-      <label class="check"><input type="checkbox" id="optCaller" checked> Ansager (Sprachausgabe der Punkte)</label>
+      <label class="check"><input type="checkbox" id="optCaller" checked> Ansager (Sprachausgabe)</label>
+      <label class="check"><input type="checkbox" id="optAskDarts" checked> Beim Check-out fragen, wie viele Darts</label>
       <label class="check"><input type="checkbox" id="optAuto"> Mit Kamera-Autoscore starten</label>
       <label class="check"><input type="checkbox" id="optAutoConfirm" checked> Aufnahme automatisch bestätigen, wenn Darts gezogen werden</label>
     </fieldset>
     <div class="actions">
       <button type="submit" class="primary big">Spiel starten</button>
-      <button type="button" id="resumeBtn" class="ghost big hidden">Letztes Spiel fortsetzen</button>
     </div>
   </form>
+</main>
+
+<!-- ============ PLAYERS ============ -->
+<main id="players" class="screen hidden">
+  <section class="hero"><h1>Spieler</h1><p class="sub">Jeder Account sammelt seine Spiele. Gespeichert wird auf diesem Gerät.</p></section>
+  <div class="row"><input id="newName" placeholder="Neuer Spielername" maxlength="18" aria-label="Neuer Spielername"><button id="createBtn" class="primary">Anlegen</button></div>
+  <div class="plist" id="plist"></div>
+  <section id="pdetail"></section>
+  <section class="card backup">
+    <h3>Sicherung</h3>
+    <p class="hint">Alle Spieler, Spiele und das Kamera-Modell als Datei sichern oder auf ein anderes Gerät übertragen.</p>
+    <div class="actions"><button id="bkExport" class="ghost">Sicherung herunterladen</button><label class="ghost filebtn">Sicherung laden<input type="file" id="bkImport" accept=".json,application/json"></label></div>
+  </section>
+</main>
+
+<!-- ============ TRAINING ============ -->
+<main id="train" class="screen hidden">
+  <section class="hero"><h1>Training</h1><p class="sub">Gezielt üben, Ergebnisse landen im Spieler-Account.</p></section>
+  <div id="trainSetup">
+    <div class="row"><label class="lbl">Spieler <select id="trainPlayer"></select></label></div>
+    <div class="tmodes" id="tmodes"></div>
+    <div id="trainBest"></div>
+  </div>
+  <div id="trainRun" class="trainrun hidden"></div>
 </main>
 
 <!-- ============ GAME ============ -->
@@ -102,6 +147,7 @@
     <div class="slots" id="slots"></div>
     <div class="turnactions">
       <button id="undoBtn" class="ghost">↶ Rückgängig</button>
+      <button id="sheetBtn" class="ghost">Verlauf</button>
       <button id="statsBtn" class="ghost">Statistik</button>
     </div>
   </section>

@@ -5,6 +5,8 @@ import { LEVELS, levelById, botDart } from './bot.js';
 import { Detector, calibrationMatrices, apply, CAL_TARGETS } from './vision.js';
 import { Learner } from './learn.js';
 import { pairCode, newPairCode, remoteUrl, PairHost, PairClient } from './pair.js';
+import { players, player, createPlayer, renamePlayer, deletePlayer, history, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG, exportAll, importAll } from './profiles.js';
+import { MODES as TMODES, startTraining } from './training.js';
 
 // ---------- helpers ----------
 const $ = (id) => document.getElementById(id);
@@ -31,19 +33,26 @@ const learner = new Learner();
 const params = new URLSearchParams(location.search);
 
 // ---------- screens ----------
-const SCREENS = ['home', 'game', 'cams', 'model', 'remote'];
+const SCREENS = ['home', 'setupScr', 'players', 'train', 'game', 'cams', 'model', 'remote'];
 let screen = 'home';
+const NAV = { home: 'navHome', players: 'navPlayers', train: 'navTrain', cams: 'navCams', model: 'navModel' };
 function show(name) {
   screen = name;
   SCREENS.forEach((s) => $(s).classList.toggle('hidden', s !== name));
-  $('navCams').classList.toggle('on', name === 'cams');
-  $('navModel').classList.toggle('on', name === 'model');
+  Object.entries(NAV).forEach(([k, id]) => $(id).classList.toggle('on', k === name || (k === 'home' && name === 'setupScr')));
   if (name === 'model') renderModel();
   if (name === 'cams') renderCams();
   if (name === 'game') { render(); keepAwake(); }
-  if (name === 'home') renderHome();
+  if (name === 'home') renderDashboard();
+  if (name === 'setupScr') renderSetup();
+  if (name === 'players') renderPlayers();
+  if (name === 'train') renderTrainSetup();
+  window.scrollTo(0, 0);
 }
 $('goHome').onclick = () => (match && !st.over && screen !== 'game' ? show('game') : show('home'));
+$('navHome').onclick = () => show('home');
+$('navPlayers').onclick = () => show('players');
+$('navTrain').onclick = () => show('train');
 $('navCams').onclick = () => show('cams');
 $('navModel').onclick = () => show('model');
 $('navFull').onclick = () => {
@@ -55,7 +64,7 @@ async function keepAwake() { try { if (!wakeLock) { wakeLock = await navigator.w
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (screen === 'game' || screen === 'remote')) keepAwake(); });
 
 // ---------- caller (speech) ----------
-let opts = store.get('opts', { caller: true, autoConfirm: true });
+let opts = { caller: true, autoConfirm: true, askDarts: true, ...store.get('opts', {}) };
 function say(text) {
   if (!opts.caller || !('speechSynthesis' in window)) return;
   try {
@@ -67,62 +76,269 @@ function say(text) {
 }
 
 // =====================================================================
+// DASHBOARD
+// =====================================================================
+const fmtDate = (t) => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+function trendSVG(el, trend) {
+  if (!trend.length) { el.innerHTML = '<p class="hint">Noch keine Spiele. Spiel eine Runde mit deinem Account, dann erscheint hier dein Verlauf.</p>'; return; }
+  const draw = () => {
+    const W = Math.max(260, el.clientWidth), H = 180, pad = 28;
+    const vals = trend.map((t) => t.avg), mx = Math.max(...vals) * 1.1 || 1, mn = Math.max(0, Math.min(...vals) * 0.85);
+    const x = (i) => pad + (trend.length === 1 ? (W - 2 * pad) / 2 : (i * (W - 2 * pad)) / (trend.length - 1));
+    const y = (v) => H - pad - ((v - mn) / (mx - mn || 1)) * (H - 2 * pad);
+    const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">`;
+    s += `<line x1="${pad}" x2="${W - pad}" y1="${y(mean)}" y2="${y(mean)}" stroke="#f2c14e" stroke-dasharray="5 5" stroke-width="1.5"/>`;
+    s += `<text x="${W - pad}" y="${y(mean) - 6}" text-anchor="end" fill="#f2c14e" font-size="13">Ø ${fmt(mean)}</text>`;
+    s += `<polyline fill="none" stroke="#e0393b" stroke-width="3" stroke-linejoin="round" points="${trend.map((t, i) => `${x(i)},${y(t.avg)}`).join(' ')}"/>`;
+    trend.forEach((t, i) => { s += `<circle cx="${x(i)}" cy="${y(t.avg)}" r="4.5" fill="${t.won ? '#22a05a' : '#e0393b'}" stroke="#0e1411" stroke-width="2"><title>${fmtDate(t.date)}: ${fmt(t.avg)}</title></circle>`; });
+    s += `<text x="${pad}" y="${H - 8}" fill="#a9b3a6" font-size="12">${fmtDate(trend[0].date)}</text><text x="${W - pad}" y="${H - 8}" text-anchor="end" fill="#a9b3a6" font-size="12">${fmtDate(trend[trend.length - 1].date)}</text>`;
+    el.innerHTML = s + '</svg>';
+  };
+  draw();
+  el._ro?.disconnect(); el._ro = new ResizeObserver(() => draw()); el._ro.observe(el);
+}
+function kpiHtml(s) {
+  const co = s.coAttempts ? Math.round((s.checkouts / s.coAttempts) * 100) + ' %' : '–';
+  const k = [
+    ['Average', s.played ? fmt(s.avg, 2) : '–', 'hot'], ['Letzte 10', s.played ? fmt(s.last10, 2) : '–'], ['First 9', s.played ? fmt(s.f9, 2) : '–'],
+    ['Checkout-Quote', co], ['180er', s.s180], ['Höchstes Finish', s.highFinish || '–'], ['Spiele / Siege', `${s.matches} / ${s.wins}`], ['Bestes Leg', s.bestLeg ? s.bestLeg + ' Darts' : '–'],
+  ];
+  return k.map(([l, v, c]) => `<div class="kpi ${c || ''}"><b>${v}</b><span>${l}</span></div>`).join('');
+}
+function recentHtml(rows, withName) {
+  if (!rows.length) return '<p class="hint">Noch keine Spiele gespeichert.</p>';
+  return `<div class="rlist">${rows.map((r) => `<div class="ritem"><span class="res ${r.finished ? (r.won ? 'w' : 'l') : 'o'}">${r.finished ? (r.won ? 'S' : 'N') : '–'}</span>
+    <div><b>${withName ? esc(r.name) + ' · ' : ''}${r.game} ${r.solo ? 'Solo' : 'gegen ' + esc(r.opp)}</b><small>${fmtDate(r.date)} · ${r.darts} Darts${r.highFinish ? ' · Finish ' + r.highFinish : ''}${r.s180 ? ' · ' + r.s180 + '×180' : ''}</small></div>
+    <span class="ravg">${fmt(r.avg)}</span></div>`).join('')}</div>`;
+}
+function renderDashboard() {
+  const ps = players();
+  $('dResume').classList.toggle('hidden', !(match && !st.over));
+  const sel = $('dashPlayer');
+  let pid = store.get('dashPid', ps[0]?.id || '');
+  if (pid && !ps.some((p) => p.id === pid)) pid = ps[0]?.id || '';
+  sel.innerHTML = ps.length ? ps.map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`).join('') : '<option value="">Noch kein Account</option>';
+  const s = summary(pid || '__none');
+  $('dashWho').textContent = pid ? `Zahlen von ${player(pid).name}` : 'Deine Zahlen';
+  $('dashKpis').innerHTML = kpiHtml(s);
+  trendSVG($('dashTrend'), s.trend);
+  $('dashRecent').innerHTML = recentHtml(s.recent.slice(0, 6));
+  const hm = heatmapSVG(s.hits, s.pts);
+  $('dashBoard').innerHTML = hm.total
+    ? `${hm.svg}<p class="hint center">Heatmap aus ${hm.total} Einzeldarts${hm.miss ? `, davon ${hm.miss} daneben` : ''}</p>`
+    : `${boardSVG({ cls: 'board deco' })}<p class="hint center">Spiel mit „Einzeldarts“-Eingabe, dann zeigt das Board deine Heatmap.</p>`;
+  // leaderboard + records
+  const board = ps.map((p) => ({ p, s: summary(p.id) })).filter((x) => x.s.played).sort((a, b) => b.s.avg - a.s.avg);
+  $('dashBoardList').innerHTML = board.length ? `<ol class="lead">${board.map((x, i) => `<li><span class="rank">${i + 1}</span><i class="av" style="background:${x.p.color}">${esc(x.p.name[0] || '?')}</i><b>${esc(x.p.name)}</b><span>${x.s.played} Spiele</span><em>${fmt(x.s.avg, 2)}</em></li>`).join('')}</ol>` : '<p class="hint">Leg Accounts an und spiel ein paar Runden.</p>';
+  const h = history().filter((r) => r.pid);
+  const best = (f) => h.reduce((a, r) => (f(r) > (a ? f(a) : 0) ? r : a), null);
+  const rec = [['Bester Match-Average', best((r) => r.avg), (r) => fmt(r.avg, 2)], ['Höchstes Finish', best((r) => r.highFinish || 0), (r) => r.highFinish], ['Meiste 180er in einem Spiel', best((r) => r.s180), (r) => r.s180 + '×'], ['Höchste Aufnahme', best((r) => r.high || 0), (r) => r.high]];
+  $('dashRecords').innerHTML = h.length ? `<div class="recs">${rec.map(([l, r, f]) => r ? `<div><span>${l}</span><b>${f(r)}</b><small>${esc(r.name)} · ${fmtDate(r.date)}</small></div>` : '').join('')}</div>` : '<p class="hint">Hier stehen bald eure Bestwerte.</p>';
+  // quick start
+  const last = store.get('setup2', null);
+  const q = [{ id: 'solo', t: '501 Solo' }, { id: 'bot', t: `501 gegen KI · Stufe ${botLevel}` }];
+  if (last) q.unshift({ id: 'last', t: 'Wie letztes Mal' });
+  $('quickStart').innerHTML = q.map((x) => `<button class="chip" data-q="${x.id}">${esc(x.t)}</button>`).join('');
+}
+$('dashPlayer').onchange = (e) => { store.set('dashPid', e.target.value); renderDashboard(); };
+$('dNew').onclick = () => show('setupScr');
+$('dResume').onclick = () => show('game');
+$('dTrain').onclick = () => show('train');
+$('quickStart').onclick = (e) => {
+  const b = e.target.closest('[data-q]'); if (!b) return;
+  const me = defaultSlot();
+  if (b.dataset.q === 'solo') startMatch({ start: 501, out: 'double', in: 'straight', legs: 1, sets: 0, starter: 0 }, [me]);
+  else if (b.dataset.q === 'bot') startMatch({ start: 501, out: 'double', in: 'straight', legs: 3, sets: 0, starter: 0 }, [me, { type: 'bot', level: botLevel }]);
+  else { const l = store.get('setup2'); startMatch(l.cfg, l.slots); }
+};
+
+// =====================================================================
 // SETUP
 // =====================================================================
 let botLevel = store.get('botLevel', 3);
-function renderHome() {
-  const s = store.get('setup', null);
-  if (s) {
+let slots = store.get('slots', null);
+function defaultSlot() { const pid = store.get('dashPid', '') || players()[0]?.id; return pid && player(pid) ? { type: 'profile', pid } : { type: 'guest', name: 'Spieler 1' }; }
+function slotName(s, i) { return s.type === 'profile' ? player(s.pid)?.name || 'Gelöscht' : s.type === 'bot' ? `KI ${levelById(s.level).name}` : s.name || `Spieler ${i + 1}`; }
+function renderSetup() {
+  if (!slots || !slots.length) slots = [defaultSlot()];
+  slots = slots.filter((s) => s.type !== 'profile' || player(s.pid));
+  if (!slots.length) slots = [defaultSlot()];
+  const ps = players();
+  $('slots2').innerHTML = slots.map((s, i) => {
+    const val = s.type === 'profile' ? 'p:' + s.pid : s.type === 'bot' ? 'b:' + s.level : 'g';
+    const opts2 = ps.map((p) => `<option value="p:${p.id}">${esc(p.name)}</option>`).join('') + `<option value="g">Gast (ohne Account)</option>` + LEVELS.map((l) => `<option value="b:${l.id}">KI-Bot ${l.id} · ${esc(l.name)} (Ø ${l.avg})</option>`).join('');
+    return `<div class="pslot" data-i="${i}"><span class="pnum">${i + 1}</span>
+      <select data-i="${i}" class="slotsel" aria-label="Spieler ${i + 1}">${opts2.replace(`value="${val}"`, `value="${val}" selected`)}</select>
+      ${s.type === 'guest' ? `<input data-i="${i}" class="guestname" value="${esc(s.name || '')}" maxlength="18" placeholder="Name" aria-label="Gastname">` : ''}
+      ${slots.length > 1 ? `<button type="button" class="ghost x" data-rm="${i}" aria-label="Entfernen">✕</button>` : ''}</div>`;
+  }).join('');
+  $('addSlot').disabled = $('addBot').disabled = slots.length >= 4;
+  const st0 = $('starter'), cur = +st0.value || 0;
+  st0.innerHTML = slots.map((s, i) => `<option value="${i}">${esc(slotName(s, i))}</option>`).join('') + (slots.length > 1 ? '<option value="-1">Zufall (Bull-Wurf)</option>' : '');
+  st0.value = cur < slots.length ? cur : 0;
+  const c = store.get('cfg', null);
+  if (c && !renderSetup.done) {
+    renderSetup.done = true;
     const setRadio = (name, v) => { const el = document.querySelector(`input[name=${name}][value="${v}"]`); if (el) el.checked = true; };
-    setRadio('start', [301, 501, 701].includes(s.start) ? s.start : 'custom');
-    if (![301, 501, 701].includes(s.start)) $('customStart').value = s.start;
-    setRadio('out', s.out); setRadio('in', s.in); setRadio('p2', s.p2type || 'human');
-    $('legs').value = s.legs; $('sets').value = s.sets;
-    $('p1name').value = s.p1 || 'Spieler 1'; $('p2name').value = s.p2 || 'Spieler 2';
+    setRadio('start', [301, 501, 701].includes(c.start) ? c.start : 'custom');
+    if (![301, 501, 701].includes(c.start)) $('customStart').value = c.start;
+    setRadio('out', c.out); setRadio('in', c.in); $('legs').value = c.legs; $('sets').value = c.sets;
   }
-  $('optCaller').checked = opts.caller; $('optAutoConfirm').checked = opts.autoConfirm;
+  $('optCaller').checked = opts.caller; $('optAutoConfirm').checked = opts.autoConfirm; $('optAskDarts').checked = opts.askDarts !== false;
   $('customStart').classList.toggle('hidden', document.querySelector('input[name=start]:checked').value !== 'custom');
-  $('resumeBtn').classList.toggle('hidden', !(match && !st.over));
-  renderBotBox();
 }
-function renderBotBox() {
-  const isBot = document.querySelector('input[name=p2]:checked').value === 'bot';
-  $('botBox').classList.toggle('hidden', !isBot);
-  $('botLevels').innerHTML = LEVELS.map((l) => `<button type="button" data-l="${l.id}" class="${l.id === botLevel ? 'on' : ''}"><b>${l.id}</b><small>${esc(l.name)}</small></button>`).join('');
-  const L = levelById(botLevel);
-  $('botHint').textContent = `Stufe ${L.id} · ${L.name}: wirft im Schnitt etwa ${L.avg} Punkte pro Aufnahme und checkt mit Fehlern wie ein echter Spieler.`;
-  if (isBot && /^Spieler 2$|^KI[ -]/.test($('p2name').value)) $('p2name').value = 'KI-Bot';
+$('slots2').addEventListener('change', (e) => {
+  const i = +e.target.dataset.i;
+  if (e.target.classList.contains('slotsel')) {
+    const v = e.target.value;
+    slots[i] = v === 'g' ? { type: 'guest', name: `Spieler ${i + 1}` } : v.startsWith('b:') ? { type: 'bot', level: +v.slice(2) } : { type: 'profile', pid: v.slice(2) };
+    if (slots[i].type === 'bot') { botLevel = slots[i].level; store.set('botLevel', botLevel); }
+    renderSetup();
+  }
+});
+$('slots2').addEventListener('input', (e) => { if (e.target.classList.contains('guestname')) slots[+e.target.dataset.i].name = e.target.value; });
+$('slots2').addEventListener('click', (e) => { const b = e.target.closest('[data-rm]'); if (b) { slots.splice(+b.dataset.rm, 1); renderSetup(); } });
+$('addSlot').onclick = () => {
+  const used = new Set(slots.filter((s) => s.type === 'profile').map((s) => s.pid));
+  const free = players().find((p) => !used.has(p.id));
+  slots.push(free ? { type: 'profile', pid: free.id } : { type: 'guest', name: `Spieler ${slots.length + 1}` }); renderSetup();
+};
+$('addBot').onclick = () => { slots.push({ type: 'bot', level: botLevel }); renderSetup(); };
+$('newProfile').onclick = () => askName((p) => { slots.push({ type: 'profile', pid: p.id }); if (slots.length > 4) slots.shift(); renderSetup(); });
+function askName(cb) {
+  modal(`<h2>Neuer Spieler</h2><input id="anName" maxlength="18" placeholder="Name" aria-label="Name"><p class="hint" id="anErr"></p><div class="actions"><button class="ghost" id="anNo">Abbrechen</button><button class="primary" id="anOk">Anlegen</button></div>`, () => {
+    $('anName').focus();
+    const ok = () => { try { const p = createPlayer($('anName').value); closeModal(); toast(`${p.name} angelegt`); cb?.(p); } catch (e) { $('anErr').textContent = e.message; } };
+    $('anOk').onclick = ok; $('anNo').onclick = closeModal;
+    $('anName').onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+  });
 }
-$('botLevels').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; botLevel = +b.dataset.l; store.set('botLevel', botLevel); renderBotBox(); };
 $('setup').addEventListener('change', (e) => {
   if (e.target.name === 'start') $('customStart').classList.toggle('hidden', e.target.value !== 'custom');
-  if (e.target.name === 'p2') { if (e.target.value === 'human' && /^KI[ -]/.test($('p2name').value)) $('p2name').value = 'Spieler 2'; renderBotBox(); }
 });
 $('setup').addEventListener('submit', (e) => {
   e.preventDefault();
   const sv = document.querySelector('input[name=start]:checked').value;
-  const start = sv === 'custom' ? Math.max(21, Math.min(9999, parseInt($('customStart').value) || 501)) : +sv;
-  const p2type = document.querySelector('input[name=p2]:checked').value;
-  const s = {
-    start, out: document.querySelector('input[name=out]:checked').value, in: document.querySelector('input[name=in]:checked').value,
-    legs: Math.max(1, parseInt($('legs').value) || 1), sets: Math.max(0, parseInt($('sets').value) || 0),
-    p1: $('p1name').value.trim() || 'Spieler 1', p2: $('p2name').value.trim() || (p2type === 'bot' ? 'KI-Bot' : 'Spieler 2'), p2type,
+  const cfg = {
+    start: sv === 'custom' ? Math.max(21, Math.min(9999, parseInt($('customStart').value) || 501)) : +sv,
+    out: document.querySelector('input[name=out]:checked').value, in: document.querySelector('input[name=in]:checked').value,
+    legs: Math.max(1, parseInt($('legs').value) || 1), sets: Math.max(0, parseInt($('sets').value) || 0), starter: +$('starter').value,
   };
-  store.set('setup', s);
-  opts = { caller: $('optCaller').checked, autoConfirm: $('optAutoConfirm').checked };
+  opts = { caller: $('optCaller').checked, autoConfirm: $('optAutoConfirm').checked, askDarts: $('optAskDarts').checked };
   store.set('opts', opts);
+  if ($('optAuto').checked) mode = 'auto';
+  startMatch(cfg, slots);
+});
+function startMatch(cfg, sl) {
+  sl = sl.filter((s) => s.type !== 'profile' || player(s.pid));
+  if (!sl.length) sl = [{ type: 'guest', name: 'Spieler 1' }];
+  slots = sl.map((s) => ({ ...s })); store.set('slots', slots); store.set('cfg', cfg); store.set('setup2', { cfg, slots });
+  const first = sl.find((s) => s.type === 'profile'); if (first) store.set('dashPid', first.pid);
+  let starter = cfg.starter ?? 0;
+  if (starter < 0 || starter >= sl.length) starter = Math.floor(Math.random() * sl.length);
   match = newMatch({
-    start: s.start, out: s.out, in: s.in, legs: s.legs, sets: s.sets, firstStarter: $('p2starts').checked ? 1 : 0,
-    players: [{ name: s.p1 }, { name: s.p2, bot: p2type === 'bot' ? botLevel : null }],
+    start: cfg.start, out: cfg.out, in: cfg.in, legs: cfg.legs, sets: cfg.sets, firstStarter: starter,
+    players: sl.map((s, i) => ({ name: slotName(s, i), pid: s.type === 'profile' ? s.pid : null, bot: s.type === 'bot' ? s.level : null })),
   });
   turn = []; typed = '';
   saveMatch();
-  setMode($('optAuto').checked ? 'auto' : mode);
+  setMode(mode);
   show('game');
-  say(`${s.start}. Game on. ${match.settings.players[match.settings.firstStarter].name} beginnt.`);
+  say(`${cfg.start}. Game on. ${match.settings.players[starter].name} beginnt.`);
   maybeBot();
-});
-$('resumeBtn').onclick = () => show('game');
+}
+// save stats of a match to the accounts (once)
+function saveStats(finished) {
+  if (!match || match.saved || !match.legs.some((l) => l.visits.length)) return;
+  st = replay(match);
+  const rows = recordsFromMatch(match, st, finished);
+  const mine = rows.filter((r) => r.pid);
+  if (mine.length) addHistory(mine);
+  match.saved = true; saveMatch();
+}
+
+// =====================================================================
+// PLAYERS
+// =====================================================================
+let openPid = null;
+function renderPlayers() {
+  const ps = players();
+  $('plist').innerHTML = ps.length ? ps.map((p) => { const s = summary(p.id); return `<button class="pcardbtn ${p.id === openPid ? 'on' : ''}" data-pid="${p.id}"><i class="av" style="background:${p.color}">${esc(p.name[0] || '?')}</i><b>${esc(p.name)}</b><span>${s.played ? `Ø ${fmt(s.avg, 2)} · ${s.played} Spiele` : 'noch keine Spiele'}</span></button>`; }).join('') : '<p class="hint">Noch keine Spieler. Leg oben deinen Account an.</p>';
+  const p = openPid && player(openPid);
+  if (!p) { $('pdetail').innerHTML = ''; return; }
+  const s = summary(p.id), hm = heatmapSVG(s.hits, s.pts);
+  const tr = trainings().filter((t) => t.pid === p.id);
+  const bestT = (m, better) => { const r = tr.filter((t) => t.mode === m); return r.length ? r.reduce((a, b) => (better(b.score, a.score) ? b : a)).score : null; };
+  const atc = bestT('atc', (a, b) => a < b), bobs = bestT('bobs', (a, b) => a > b), co = bestT('co', (a, b) => a > b);
+  $('pdetail').innerHTML = `<div class="pdhead"><i class="av big" style="background:${p.color}">${esc(p.name[0])}</i><h2>${esc(p.name)}</h2>
+    <button class="ghost" id="pdRename">Umbenennen</button><button class="danger" id="pdDel">Löschen</button></div>
+    <div class="kpis">${kpiHtml(s)}</div>
+    <div class="dashgrid">
+      <article class="card"><h3>Heatmap</h3>${hm.total ? hm.svg + `<p class="hint center">${hm.total} Einzeldarts${hm.miss ? ` · ${hm.miss} daneben` : ''}${s.pts.length ? ' · blaue Punkte = genau getippte Treffer' : ''}</p>` : '<p class="hint">Die Heatmap braucht Dart-für-Dart-Eingaben („Einzeldarts“, Board antippen oder Autoscore).</p>'}
+        ${hm.total ? `<div class="tophits">${Object.entries(s.hits).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([l, c]) => `<span>${l} <b>${Math.round((c / hm.total) * 100)}%</b></span>`).join('')}</div>` : ''}</article>
+      <article class="card"><h3>Average-Verlauf</h3><div class="trend" id="pdTrend"></div>
+        <h3>Training-Bestwerte</h3><div class="recs"><div><span>Around the Clock</span><b>${atc ?? '–'}</b><small>Darts</small></div><div><span>Bob's 27</span><b>${bobs ?? '–'}</b><small>Punkte</small></div><div><span>Checkout-Training</span><b>${co != null ? co + ' %' : '–'}</b><small>Quote</small></div></div></article>
+    </div>
+    <article class="card"><h3>Alle Spiele</h3>${recentHtml(history().filter((r) => r.pid === p.id).reverse())}</article>`;
+  trendSVG($('pdTrend'), s.trend);
+  $('pdRename').onclick = () => modal(`<h2>Umbenennen</h2><input id="rnName" maxlength="18" value="${esc(p.name)}"><div class="actions"><button class="ghost" id="rnNo">Abbrechen</button><button class="primary" id="rnOk">Speichern</button></div>`, () => {
+    $('rnNo').onclick = closeModal; $('rnOk').onclick = () => { renamePlayer(p.id, $('rnName').value); closeModal(); renderPlayers(); };
+  });
+  $('pdDel').onclick = () => modal(`<h2>${esc(p.name)} löschen?</h2><p>Der Account und alle seine gespeicherten Spiele und Trainings werden gelöscht. Das lässt sich nicht rückgängig machen.</p><div class="actions"><button class="ghost" id="dlNo">Abbrechen</button><button class="danger" id="dlOk">Endgültig löschen</button></div>`, () => {
+    $('dlNo').onclick = closeModal; $('dlOk').onclick = () => { deletePlayer(p.id); openPid = null; closeModal(); renderPlayers(); toast('Gelöscht'); };
+  });
+}
+$('plist').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (!b) return; openPid = openPid === b.dataset.pid ? null : b.dataset.pid; renderPlayers(); if (openPid) $('pdetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+const create = () => { try { const p = createPlayer($('newName').value); $('newName').value = ''; openPid = p.id; renderPlayers(); toast(`${p.name} angelegt`); } catch (e) { toast(e.message); } };
+$('createBtn').onclick = create;
+$('newName').onkeydown = (e) => { if (e.key === 'Enter') create(); };
+$('bkExport').onclick = () => {
+  const data = exportAll();
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' })); a.download = `dartapp-sicherung-${new Date().toISOString().slice(0, 10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+  catch { navigator.clipboard?.writeText(data).then(() => toast('In Zwischenablage kopiert')); }
+};
+$('bkImport').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { importAll(await f.text()); toast('Sicherung geladen'); setTimeout(() => location.reload(), 800); } catch (err) { toast('Laden fehlgeschlagen: ' + err.message); }
+  e.target.value = '';
+};
+
+// =====================================================================
+// TRAINING
+// =====================================================================
+let tMode = 'atc';
+function renderTrainSetup() {
+  $('trainRun').classList.add('hidden'); $('trainSetup').classList.remove('hidden');
+  const ps = players(), cur = store.get('trainPid', store.get('dashPid', ''));
+  $('trainPlayer').innerHTML = ps.map((p) => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${esc(p.name)}</option>`).join('') + '<option value="">Gast</option>';
+  $('tmodes').innerHTML = TMODES.map((m) => `<article class="tmode ${m.id === tMode ? 'on' : ''}" data-m="${m.id}"><h3>${esc(m.name)}</h3><p>${esc(m.desc)}</p>
+    ${m.id === 'atc' ? `<div class="seg small"><label><input type="radio" name="atcRing" value="S" checked><span>Alle Felder</span></label><label><input type="radio" name="atcRing" value="D"><span>Doubles</span></label><label><input type="radio" name="atcRing" value="T"><span>Triples</span></label></div>` : ''}
+    ${m.id === 'co' ? `<div class="seg small"><label><input type="radio" name="coRange" value="2-40" checked><span>2–40</span></label><label><input type="radio" name="coRange" value="41-100"><span>41–100</span></label><label><input type="radio" name="coRange" value="101-170"><span>101–170</span></label><label><input type="radio" name="coRange" value="2-170"><span>Alle</span></label></div>` : ''}
+    <button class="primary" data-start="${m.id}">Starten</button></article>`).join('');
+  const pid = $('trainPlayer').value, tr = trainings().filter((t) => t.pid === pid).slice(-8).reverse();
+  $('trainBest').innerHTML = tr.length ? `<article class="card"><h3>Letzte Trainings</h3><div class="rlist">${tr.map((t) => `<div class="ritem"><span class="res o">T</span><div><b>${esc(TMODES.find((m) => m.id === t.mode)?.name || t.mode)}</b><small>${fmtDate(t.date)} · ${esc(t.text)}</small></div></div>`).join('')}</div></article>` : '';
+}
+$('trainPlayer').onchange = (e) => { store.set('trainPid', e.target.value); renderTrainSetup(); };
+$('tmodes').onclick = (e) => {
+  const b = e.target.closest('[data-start]'); if (!b) return;
+  const m = b.dataset.start, pid = $('trainPlayer').value;
+  const o = { playerName: pid ? player(pid)?.name : 'Gast' };
+  if (m === 'atc') o.ring = document.querySelector('input[name=atcRing]:checked').value;
+  if (m === 'co') o.range = document.querySelector('input[name=coRange]:checked').value.split('-').map(Number);
+  $('trainSetup').classList.add('hidden'); $('trainRun').classList.remove('hidden');
+  keepAwake();
+  startTraining(m, o, {
+    root: $('trainRun'), say,
+    onDone: (r) => {
+      if (pid) addTraining({ pid, name: o.playerName, mode: m, score: r.score, text: r.text, date: Date.now() });
+      modal(`<div class="winner"><h2>Training fertig</h2><div class="big">${esc(r.text.split(' · ')[0])}</div><p>${esc(r.text)}</p></div><div class="actions"><button class="ghost" id="trBack">Übersicht</button><button class="primary" id="trAgain">Nochmal</button></div>`, () => {
+        $('trBack').onclick = () => { closeModal(); renderTrainSetup(); };
+        $('trAgain').onclick = () => { closeModal(); b.click(); };
+      });
+    },
+  });
+};
 
 // =====================================================================
 // GAME
@@ -144,6 +360,7 @@ function render() {
   if (!match) return;
   st = replay(match);
   const S = st.settings, tv = turnVisit();
+  $('scoreboard').className = 'score n' + st.players.length;
   $('scoreboard').innerHTML = st.players.map((p, i) => {
     const active = i === st.current && !st.over;
     let rest = p.rest, dartsLeft = 3;
@@ -156,9 +373,10 @@ function render() {
     const alt = routes[1] ? `<div class="route alt">${routes[1].darts.map((d) => `<span>${label(d)}</span>`).join('')}</div>` : '';
     const lv = p.lastVisit;
     const last = lv ? (lv.bust ? 'Bust' : lv.total) : '–';
-    const tag = p.bot ? `<small>KI · ${esc(levelById(p.bot).name)}</small>` : '';
+    const tag = p.bot ? `<small>Ø ${levelById(p.bot).avg}</small>` : S.players[i].pid ? '' : '<small>Gast</small>';
+    const col = S.players[i].pid ? player(S.players[i].pid)?.color : null;
     return `<article class="pl ${active ? 'active' : ''}" data-i="${i}">
-      <div class="head"><div class="name">${esc(p.name)}${tag}</div>
+      <div class="head"><div class="name">${col ? `<i class="av" style="background:${col}">${esc(p.name[0])}</i>` : ''}${esc(p.name)}${tag}</div>
         <div class="tally">${S.sets ? `<span class="pill">${p.sets}<small>Sets</small></span>` : ''}<span class="pill">${p.legs}<small>Legs</small></span></div></div>
       <div class="rest">${rest}</div>
       <div class="route">${routeHtml}</div>${active ? alt : ''}
@@ -206,9 +424,9 @@ function setMode(m) {
 document.querySelectorAll('.tab').forEach((t) => (t.onclick = () => setMode(t.dataset.mode)));
 
 // ----- total keypad -----
-const QUICK = [26, 41, 45, 60, 81, 85, 100, 121, 140, 180];
+const QUICK = [26, 41, 45, 60, 81, 85, 95, 100, 140, 180];
 $('keypad').innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('') + `<button data-k="bk" class="bk">⌫</button><button data-k="0">0</button><button data-k="ok" class="ok">OK</button>`;
-$('quick').innerHTML = QUICK.map((n) => `<button data-q="${n}">${n}</button>`).join('') + `<button class="wide" data-q="rest">Check-out (Rest)</button>`;
+$('quick').innerHTML = QUICK.map((n) => `<button data-q="${n}" class="${n === 180 ? 'gold' : n >= 100 ? 'ton' : ''}">${n}</button>`).join('') + `<button class="nos" data-q="0">No Score</button><button class="wide co" data-q="rest">Check-out (Rest)</button>`;
 $('keypad').onclick = (e) => { const b = e.target.closest('button'); if (b) key(b.dataset.k); };
 $('quick').onclick = (e) => {
   const b = e.target.closest('button'); if (!b || isBotTurn()) return;
@@ -231,7 +449,7 @@ async function submitTotal(total) {
   if (!match || st.over || isBotTurn()) return;
   let v = visitFromTotal(st, total);
   if (v.error) { renderTyped(v.error); return; }
-  if (v.finish && v.minDarts < 3) {
+  if (v.finish && v.minDarts < 3 && opts.askDarts !== false) {
     const n = await askDarts(v.minDarts);
     if (!n) return;
     v = visitFromTotal(st, total, n);
@@ -251,8 +469,10 @@ function askDarts(min) {
 // ----- per-dart input -----
 function renderNums() {
   const nums = [...Array(20)].map((_, i) => i + 1);
-  $('nums').innerHTML = nums.map((n) => `<button data-n="${n}">${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${n}</button>`).join('') +
-    `<button data-n="25" class="sp">${mult >= 2 ? 'Bull' : '25'}</button><button data-n="0" class="sp">Miss</button><button data-n="board" class="sp">Board</button><button data-n="bk" class="bkd">⌫</button>`;
+  const mc = mult === 3 ? 'mt' : mult === 2 ? 'md' : '';
+  $('nums').innerHTML = nums.map((n) => `<button data-n="${n}" class="${mc}">${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${n}</button>`).join('') +
+    `<button data-n="25" class="${mult >= 2 ? 'bull' : 'sbull'}">${mult >= 2 ? 'Bull' : '25'}</button><button data-n="0" class="miss">Miss</button><button data-n="board" class="sp">Board</button><button data-n="bk" class="bkd">⌫</button>`;
+  $('nums').className = 'nums ' + mc;
 }
 $('mult').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -283,8 +503,10 @@ function afterDart() {
 function commitTurn() {
   if (!turn.length) return;
   const throws = turn.map((d) => d.throw);
+  const pos = turn.map((d) => (d.pos && d.source !== 'bot' ? { x: Math.round(d.pos.x), y: Math.round(d.pos.y) } : null));
   let v = visitFromDarts(st, throws);
   if (!v.bust && !v.finish) { while (throws.length < 3) throws.push({ ...MISS }); v = visitFromDarts(st, throws); }
+  if (pos.some(Boolean)) v.pos = pos;
   // training data from camera darts
   if (turn.some((d) => d.obs)) for (const c of Object.values(cams)) if (c.det.dirPrior) learner.cam(c.id).dir = { ...c.det.dirPrior };
   for (const d of turn) if (d.obs?.length && !d.noLearn && d.pos) learner.learn(d.obs, d.pos, !!d.corrected);
@@ -377,12 +599,29 @@ function statsTable() {
 }
 $('statsBtn').onclick = () => { if (!match) return; modal(`<h2>Statistik</h2>${statsTable()}<div class="actions"><button class="ghost" id="mAbort">Spiel beenden</button><button class="primary" id="mClose">Schließen</button></div>`, () => {
   $('mClose').onclick = closeModal;
-  $('mAbort').onclick = () => { closeModal(); match = null; store.del('match'); show('home'); };
+  $('mAbort').onclick = () => { saveStats(false); closeModal(); match = null; store.del('match'); toast('Spiel beendet, Statistik gespeichert'); show('home'); };
 }); };
+$('sheetBtn').onclick = () => {
+  if (!match) return;
+  const S = match.settings, n = S.players.length;
+  const legs = match.legs.map((leg, li) => {
+    const rest = S.players.map(() => S.start), rows = [];
+    let row = null;
+    leg.visits.forEach((v) => {
+      if (!row || row[v.p]) { row = Array(n).fill(null); rows.push(row); }
+      if (!v.bust) rest[v.p] -= v.total;
+      row[v.p] = { v, rest: rest[v.p] };
+    });
+    return `<h3>Leg ${li + 1}</h3><table class="stable sheet"><thead><tr><th>#</th>${S.players.map((p) => `<th>${esc(p.name)}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr><td>${(i + 1) * 3}</td>${r.map((c) => `<td>${c ? `<b class="${c.v.bust ? 'bust' : c.v.total >= 100 ? 'ton' : ''}">${c.v.bust ? 'Bust' : c.v.total}</b><small>${c.v.darts ? c.v.darts.map(label).join(' ') : ''}</small><span>${c.rest}</span>` : ''}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  }).reverse().join('');
+  modal(`<h2>Spielverlauf</h2>${legs}<div class="actions"><button class="primary" id="shClose">Schließen</button></div>`, () => ($('shClose').onclick = closeModal));
+};
 function showWinner() {
+  saveStats(true);
   const w = st.players[st.winner];
   const score = st.settings.sets ? st.players.map((p) => p.sets).join(' : ') + ' Sets' : st.players.map((p) => p.legs).join(' : ') + ' Legs';
-  modal(`<div class="winner"><h2>Spiel vorbei</h2><div class="big">${esc(w.name)}</div><p>gewinnt ${score}</p></div>${statsTable()}
+  const solo = st.players.length === 1;
+  modal(`<div class="winner"><h2>${solo ? 'Geschafft!' : 'Spiel vorbei'}</h2><div class="big">${esc(w.name)}</div><p>${solo ? `${w.stats.darts} Darts · Average ${fmt(avg(w.stats), 2)}` : 'gewinnt ' + score}</p></div>${statsTable()}
     <div class="actions"><button class="ghost" id="wHome">Neues Spiel</button><button class="primary" id="wRematch">Revanche</button></div>`, () => {
     $('wHome').onclick = () => { closeModal(); show('home'); };
     $('wRematch').onclick = () => {
@@ -763,6 +1002,7 @@ renderCamStrip();
 if (params.get('cam')) remoteMode(params.get('cam').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 else {
   if (match && !st.over) { show('game'); maybeBot(); } else show('home');
+  addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
   (async () => { for (let i = 0; i < 50 && typeof Peer === 'undefined'; i++) await sleep(100); if (!host && typeof Peer !== 'undefined') startHost(); })();
 }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

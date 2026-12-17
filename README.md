@@ -3,6 +3,11 @@
 Dart-Scorer als Web-App (läuft im Browser auf Tablet, Handy und PC, auch als installierte App).
 
 ## Funktionen
+- Dashboard mit Average, Verlauf, Bestenliste, Rekorden und Heatmap
+- Spieler-Accounts (lokal gespeichert) mit Spielhistorie, Heatmap und Sicherung als Datei
+- 1 bis 4 Spieler: Solo, gegen Freunde, gegen KI-Bots, Gäste ohne Account
+- Training: Around the Clock, Bob's 27, Checkout-Training
+- Spielverlauf (Scoresheet) im Spiel
 - X01: 301, 501, 701 oder eigene Startzahl, Double/Single/Master Out, Double In, Legs und Sets
 - 1-gegen-1-Ansicht mit riesigen Restpunkten, aktiver Spieler rot markiert
 - Eingabe als Summe (Ziffernblock, Schnellwerte, Tastatur) oder Dart für Dart (S/D/T, Board antippen)

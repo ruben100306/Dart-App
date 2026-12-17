@@ -14,7 +14,7 @@ export function newMatch(settings) {
 }
 
 function emptyStats() {
-  return { points: 0, darts: 0, f9p: 0, f9d: 0, s180: 0, s140: 0, s100: 0, s60: 0, high: 0, highFinish: 0, checkouts: 0, coAttempts: 0, bestLeg: 0, busts: 0, legDarts: 0 };
+  return { points: 0, darts: 0, f9p: 0, f9d: 0, s180: 0, s140: 0, s100: 0, s60: 0, high: 0, highFinish: 0, checkouts: 0, coAttempts: 0, bestLeg: 0, busts: 0, legDarts: 0, legsTotal: 0 };
 }
 
 export function replay(match) {
@@ -51,7 +51,7 @@ export function replay(match) {
         st.checkouts++;
         st.highFinish = Math.max(st.highFinish, v.total);
         st.bestLeg = st.bestLeg ? Math.min(st.bestLeg, st.legDarts) : st.legDarts;
-        p.legs++;
+        p.legs++; st.legsTotal++;
         if (S.sets > 0 && p.legs >= S.legs) {
           p.sets++;
           P.forEach((q) => (q.legs = 0));
