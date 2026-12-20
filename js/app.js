@@ -1,6 +1,6 @@
 import { boardSVG, svgPointToBoard, segmentAt, label, val, MISS, R, ORDER } from './board.js';
 import { checkouts, minDarts } from './checkout.js';
-import { newMatch, replay, addVisit, undo, visitFromDarts, visitFromTotal, avg, avgF9 } from './game.js';
+import { newMatch, replay, addVisit, undo, visitFromDarts, visitFromTotal, avg, avgF9, legAvg, setAvg } from './game.js';
 import { LEVELS, levelById, botDart } from './bot.js';
 import { Detector, calibrationMatrices, apply, CAL_TARGETS } from './vision.js';
 import { Learner } from './learn.js';
@@ -160,23 +160,36 @@ let botLevel = store.get('botLevel', 3);
 let slots = store.get('slots', null);
 function defaultSlot() { const pid = store.get('dashPid', '') || players()[0]?.id; return pid && player(pid) ? { type: 'profile', pid } : { type: 'guest', name: 'Spieler 1' }; }
 function slotName(s, i) { return s.type === 'profile' ? player(s.pid)?.name || 'Gelöscht' : s.type === 'bot' ? `KI ${levelById(s.level).name}` : s.name || `Spieler ${i + 1}`; }
+let starterSel = 0;
+const av = (p) => `<i class="av" style="background:${p.color}">${esc(p.name[0] || '?')}</i>`;
 function renderSetup() {
+  const ps = players();
   if (!slots || !slots.length) slots = [defaultSlot()];
   slots = slots.filter((s) => s.type !== 'profile' || player(s.pid));
-  if (!slots.length) slots = [defaultSlot()];
-  const ps = players();
-  $('slots2').innerHTML = slots.map((s, i) => {
-    const val = s.type === 'profile' ? 'p:' + s.pid : s.type === 'bot' ? 'b:' + s.level : 'g';
-    const opts2 = ps.map((p) => `<option value="p:${p.id}">${esc(p.name)}</option>`).join('') + `<option value="g">Gast (ohne Account)</option>` + LEVELS.map((l) => `<option value="b:${l.id}">KI-Bot ${l.id} · ${esc(l.name)} (Ø ${l.avg})</option>`).join('');
-    return `<div class="pslot" data-i="${i}"><span class="pnum">${i + 1}</span>
-      <select data-i="${i}" class="slotsel" aria-label="Spieler ${i + 1}">${opts2.replace(`value="${val}"`, `value="${val}" selected`)}</select>
-      ${s.type === 'guest' ? `<input data-i="${i}" class="guestname" value="${esc(s.name || '')}" maxlength="18" placeholder="Name" aria-label="Gastname">` : ''}
-      ${slots.length > 1 ? `<button type="button" class="ghost x" data-rm="${i}" aria-label="Entfernen">✕</button>` : ''}</div>`;
-  }).join('');
-  $('addSlot').disabled = $('addBot').disabled = slots.length >= 4;
-  const st0 = $('starter'), cur = +st0.value || 0;
-  st0.innerHTML = slots.map((s, i) => `<option value="${i}">${esc(slotName(s, i))}</option>`).join('') + (slots.length > 1 ? '<option value="-1">Zufall (Bull-Wurf)</option>' : '');
-  st0.value = cur < slots.length ? cur : 0;
+  if (!slots.length || slots[0].type === 'bot') slots.unshift(defaultSlot());
+  slots = slots.slice(0, 4);
+  const me = slots[0], opps = slots.slice(1);
+  const isMe = (t) => (t.type === 'profile' ? me.type === 'profile' && me.pid === t.pid : me.type === t.type);
+  // "Wer spielt?"
+  $('meTiles').innerHTML = ps.map((p) => `<button type="button" class="tile ${isMe({ type: 'profile', pid: p.id }) ? 'on' : ''}" data-me="p:${p.id}">${av(p)}<b>${esc(p.name)}</b></button>`).join('') +
+    `<button type="button" class="tile ${me.type === 'guest' ? 'on' : ''}" data-me="g"><i class="av ghost">?</i><b>Gast</b></button>` +
+    `<button type="button" class="tile add" data-me="new"><i class="av ghost">+</i><b>Neuer Spieler</b></button>`;
+  if (me.type === 'guest') $('meTiles').insertAdjacentHTML('beforeend', `<input class="guestname" data-i="0" value="${esc(me.name || 'Spieler 1')}" maxlength="18" aria-label="Name Gast">`);
+  // "Gegen wen?"
+  const hasOpp = (pid) => opps.some((o) => o.type === 'profile' && o.pid === pid);
+  const bot = opps.find((o) => o.type === 'bot'), guests = opps.filter((o) => o.type === 'guest');
+  $('oppTiles').innerHTML = `<button type="button" class="tile ${opps.length ? '' : 'on'}" data-opp="solo"><i class="av ghost">1</i><b>Niemand (Solo)</b></button>` +
+    `<button type="button" class="tile bot ${bot ? 'on' : ''}" data-opp="bot"><i class="av botav">KI</i><b>KI-Bot</b>${bot ? `<small>Stufe ${bot.level}</small>` : ''}</button>` +
+    ps.filter((p) => !(me.type === 'profile' && me.pid === p.id)).map((p) => `<button type="button" class="tile ${hasOpp(p.id) ? 'on' : ''}" data-opp="p:${p.id}">${av(p)}<b>${esc(p.name)}</b></button>`).join('') +
+    `<button type="button" class="tile ${guests.length ? 'on' : ''}" data-opp="g"><i class="av ghost">?</i><b>Gast</b>${guests.length > 1 ? `<small>${guests.length}×</small>` : ''}</button>` +
+    `<button type="button" class="tile add" data-opp="new"><i class="av ghost">+</i><b>Neuer Spieler</b></button>`;
+  guests.forEach((g) => { const i = slots.indexOf(g); $('oppTiles').insertAdjacentHTML('beforeend', `<input class="guestname" data-i="${i}" value="${esc(g.name || '')}" maxlength="18" placeholder="Name Gast" aria-label="Name Gast">`); });
+  $('botPick').classList.toggle('hidden', !bot);
+  $('botChips').innerHTML = LEVELS.map((l) => `<button type="button" class="chip ${bot && bot.level === l.id ? 'on' : ''}" data-lvl="${l.id}"><b>${l.id}</b> ${esc(l.name)} <small>Ø ${l.avg}</small></button>`).join('');
+  $('lineup').textContent = slots.length > 1 ? slots.map((s, i) => slotName(s, i)).join('  gegen  ') : `${slotName(me, 0)} spielt allein`;
+  // starter chips
+  if (starterSel >= slots.length) starterSel = 0;
+  $('starterChips').innerHTML = slots.map((s, i) => `<button type="button" class="chip ${starterSel === i ? 'on' : ''}" data-st="${i}">${esc(slotName(s, i))}</button>`).join('') + (slots.length > 1 ? `<button type="button" class="chip ${starterSel === -1 ? 'on' : ''}" data-st="-1">Zufall</button>` : '');
   const c = store.get('cfg', null);
   if (c && !renderSetup.done) {
     renderSetup.done = true;
@@ -187,25 +200,55 @@ function renderSetup() {
   }
   $('optCaller').checked = opts.caller; $('optAutoConfirm').checked = opts.autoConfirm; $('optAskDarts').checked = opts.askDarts !== false;
   $('customStart').classList.toggle('hidden', document.querySelector('input[name=start]:checked').value !== 'custom');
+  renderSummary();
 }
-$('slots2').addEventListener('change', (e) => {
-  const i = +e.target.dataset.i;
-  if (e.target.classList.contains('slotsel')) {
-    const v = e.target.value;
-    slots[i] = v === 'g' ? { type: 'guest', name: `Spieler ${i + 1}` } : v.startsWith('b:') ? { type: 'bot', level: +v.slice(2) } : { type: 'profile', pid: v.slice(2) };
-    if (slots[i].type === 'bot') { botLevel = slots[i].level; store.set('botLevel', botLevel); }
-    renderSetup();
-  }
+function renderSummary() {
+  const sv = document.querySelector('input[name=start]:checked').value;
+  const start = sv === 'custom' ? $('customStart').value : sv;
+  const out = { double: 'Double Out', single: 'Single Out', master: 'Master Out' }[document.querySelector('input[name=out]:checked').value];
+  const legs = +$('legs').value || 1, sets = +$('sets').value || 0;
+  $('setupSummary').innerHTML = `<b>${esc(start)}</b> · ${out} · ${sets ? `First to ${sets} Sets (je ${legs} Legs)` : `First to ${legs} Leg${legs > 1 ? 's' : ''}`}<br><span>${esc($('lineup').textContent)}</span>`;
+}
+$('meTiles').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-me]'); if (!b) return;
+  const v = b.dataset.me;
+  if (v === 'new') return askName((p) => { slots[0] = { type: 'profile', pid: p.id }; dedupe(); renderSetup(); });
+  slots[0] = v === 'g' ? { type: 'guest', name: 'Spieler 1' } : { type: 'profile', pid: v.slice(2) };
+  if (slots[0].type === 'profile') store.set('dashPid', slots[0].pid);
+  dedupe(); renderSetup();
 });
-$('slots2').addEventListener('input', (e) => { if (e.target.classList.contains('guestname')) slots[+e.target.dataset.i].name = e.target.value; });
-$('slots2').addEventListener('click', (e) => { const b = e.target.closest('[data-rm]'); if (b) { slots.splice(+b.dataset.rm, 1); renderSetup(); } });
-$('addSlot').onclick = () => {
-  const used = new Set(slots.filter((s) => s.type === 'profile').map((s) => s.pid));
-  const free = players().find((p) => !used.has(p.id));
-  slots.push(free ? { type: 'profile', pid: free.id } : { type: 'guest', name: `Spieler ${slots.length + 1}` }); renderSetup();
+function dedupe() { // the chosen player can't also be an opponent
+  const me = slots[0];
+  slots = [me, ...slots.slice(1).filter((o) => !(o.type === 'profile' && me.type === 'profile' && o.pid === me.pid))];
+}
+$('oppTiles').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-opp]'); if (!b) return;
+  const v = b.dataset.opp, opps = slots.slice(1);
+  const full = slots.length >= 4;
+  if (v === 'solo') slots = [slots[0]];
+  else if (v === 'bot') { const i = opps.findIndex((o) => o.type === 'bot'); if (i >= 0) slots.splice(i + 1, 1); else if (!full) slots.push({ type: 'bot', level: botLevel }); }
+  else if (v === 'g') { if (opps.some((o) => o.type === 'guest')) slots = slots.filter((o, k) => !k || o.type !== 'guest'); else if (!full) slots.push({ type: 'guest', name: 'Gast' }); }
+  else if (v === 'new') { if (!full) askName((p) => { slots.push({ type: 'profile', pid: p.id }); renderSetup(); }); return; }
+  else { const pid = v.slice(2), i = opps.findIndex((o) => o.type === 'profile' && o.pid === pid); if (i >= 0) slots.splice(i + 1, 1); else if (!full) slots.push({ type: 'profile', pid }); }
+  if (full && !b.classList.contains('on') && v !== 'solo') toast('Maximal 4 Spieler');
+  renderSetup();
+});
+$('botChips').onclick = (e) => {
+  const b = e.target.closest('[data-lvl]'); if (!b) return;
+  botLevel = +b.dataset.lvl; store.set('botLevel', botLevel);
+  const bot = slots.find((o) => o.type === 'bot'); if (bot) bot.level = botLevel;
+  renderSetup();
 };
-$('addBot').onclick = () => { slots.push({ type: 'bot', level: botLevel }); renderSetup(); };
-$('newProfile').onclick = () => askName((p) => { slots.push({ type: 'profile', pid: p.id }); if (slots.length > 4) slots.shift(); renderSetup(); });
+$('starterChips').onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; starterSel = +b.dataset.st; renderSetup(); };
+$('setup').addEventListener('input', (e) => {
+  if (e.target.classList.contains('guestname')) { const s = slots[+e.target.dataset.i]; if (s) s.name = e.target.value; $('lineup').textContent = slots.length > 1 ? slots.map((x, i) => slotName(x, i)).join('  gegen  ') : `${slotName(slots[0], 0)} spielt allein`; }
+  renderSummary();
+});
+$('setup').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-step]'); if (!b) return;
+  const [id, d] = b.dataset.step.split(':'), el = $(id);
+  el.value = Math.max(+el.min, Math.min(+el.max, (parseInt(el.value) || 0) + +d)); renderSummary();
+});
 function askName(cb) {
   modal(`<h2>Neuer Spieler</h2><input id="anName" maxlength="18" placeholder="Name" aria-label="Name"><p class="hint" id="anErr"></p><div class="actions"><button class="ghost" id="anNo">Abbrechen</button><button class="primary" id="anOk">Anlegen</button></div>`, () => {
     $('anName').focus();
@@ -216,6 +259,7 @@ function askName(cb) {
 }
 $('setup').addEventListener('change', (e) => {
   if (e.target.name === 'start') $('customStart').classList.toggle('hidden', e.target.value !== 'custom');
+  renderSummary();
 });
 $('setup').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -223,7 +267,7 @@ $('setup').addEventListener('submit', (e) => {
   const cfg = {
     start: sv === 'custom' ? Math.max(21, Math.min(9999, parseInt($('customStart').value) || 501)) : +sv,
     out: document.querySelector('input[name=out]:checked').value, in: document.querySelector('input[name=in]:checked').value,
-    legs: Math.max(1, parseInt($('legs').value) || 1), sets: Math.max(0, parseInt($('sets').value) || 0), starter: +$('starter').value,
+    legs: Math.max(1, parseInt($('legs').value) || 1), sets: Math.max(0, parseInt($('sets').value) || 0), starter: starterSel,
   };
   opts = { caller: $('optCaller').checked, autoConfirm: $('optAutoConfirm').checked, askDarts: $('optAskDarts').checked };
   store.set('opts', opts);
@@ -380,7 +424,7 @@ function render() {
         <div class="tally">${S.sets ? `<span class="pill">${p.sets}<small>Sets</small></span>` : ''}<span class="pill">${p.legs}<small>Legs</small></span></div></div>
       <div class="rest">${rest}</div>
       <div class="route">${routeHtml}</div>${active ? alt : ''}
-      <div class="stats"><div><b>${fmt(avg(p.stats))}</b>Average</div><div><b>${p.stats.legDarts}</b>Darts</div><div><b>${last}</b>Letzte</div></div>
+      <div class="stats"><div class="leg"><b>${fmt(legAvg(p.stats))}</b>Leg Ø</div>${S.sets ? `<div><b>${fmt(setAvg(p.stats))}</b>Set Ø</div>` : ''}<div><b>${fmt(avg(p.stats))}</b>Match Ø</div><div><b>${p.stats.legDarts}</b>Darts</div><div><b>${last}</b>Letzte</div></div>
       ${active && botBusy ? '<div class="botthink">KI wirft …</div>' : ''}
     </article>`;
   }).join('') + `<div class="legline">${S.start} · ${S.out === 'double' ? 'Double Out' : S.out === 'master' ? 'Master Out' : 'Single Out'} · Leg ${st.legIdx + 1} · First to ${S.legs} Leg${S.legs > 1 ? 's' : ''}${S.sets ? ` · First to ${S.sets} Sets` : ''}</div>`;
@@ -597,7 +641,9 @@ function statsTable() {
   const P = st.players;
   const row = (lbl, f) => `<tr><td>${lbl}</td>${P.map((p) => `<td>${f(p.stats, p)}</td>`).join('')}</tr>`;
   return `<table class="stable"><thead><tr><th></th>${P.map((p) => `<th>${esc(p.name)}</th>`).join('')}</tr></thead><tbody>
-    ${row('Average', (s) => fmt(avg(s), 2))}
+    ${row('Match-Average', (s) => fmt(avg(s), 2))}
+    ${row('Leg-Average (aktuell)', (s) => fmt(legAvg(s), 2))}
+    ${match.settings.sets ? row('Set-Average (aktuell)', (s) => fmt(setAvg(s), 2)) : ''}
     ${row('First 9 Ø', (s) => fmt(avgF9(s), 2))}
     ${row('Darts gesamt', (s) => s.darts)}
     ${row('180er', (s) => s.s180)}

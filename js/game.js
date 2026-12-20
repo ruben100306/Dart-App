@@ -14,16 +14,17 @@ export function newMatch(settings) {
 }
 
 function emptyStats() {
-  return { points: 0, darts: 0, f9p: 0, f9d: 0, s180: 0, s140: 0, s100: 0, s60: 0, high: 0, highFinish: 0, checkouts: 0, coAttempts: 0, bestLeg: 0, busts: 0, legDarts: 0, legsTotal: 0 };
+  return { points: 0, darts: 0, f9p: 0, f9d: 0, s180: 0, s140: 0, s100: 0, s60: 0, high: 0, highFinish: 0, checkouts: 0, coAttempts: 0, bestLeg: 0, busts: 0, legDarts: 0, legPoints: 0, setDarts: 0, setPoints: 0, legsTotal: 0 };
 }
 
 export function replay(match) {
   const S = match.settings, n = S.players.length;
   const P = S.players.map((p) => ({ name: p.name, bot: p.bot || null, legs: 0, sets: 0, rest: S.start, opened: S.in !== 'double', stats: emptyStats(), lastVisit: null, legVisits: 0 }));
-  let winner = -1, current = 0, legIdx = 0, setOver = false;
+  let winner = -1, current = 0, legIdx = 0, newSet = true;
   match.legs.forEach((leg, li) => {
     legIdx = li;
-    P.forEach((p) => { p.rest = S.start; p.opened = S.in !== 'double'; p.legVisits = 0; p.stats.legDarts = 0; p.lastVisit = null; });
+    P.forEach((p) => { p.rest = S.start; p.opened = S.in !== 'double'; p.legVisits = 0; p.stats.legDarts = 0; p.stats.legPoints = 0; if (newSet) { p.stats.setDarts = 0; p.stats.setPoints = 0; } p.lastVisit = null; });
+    newSet = false;
     current = leg.starter;
     for (const v of leg.visits) {
       const p = P[v.p], st = p.stats;
@@ -41,7 +42,7 @@ export function replay(match) {
         if (v.opened) p.opened = true;
       } else st.busts++;
       const pts = v.bust ? 0 : v.total;
-      st.points += pts; st.darts += nd; st.legDarts += nd;
+      st.points += pts; st.darts += nd; st.legDarts += nd; st.legPoints += pts; st.setDarts += nd; st.setPoints += pts;
       if (p.legVisits < 3) { st.f9p += pts; st.f9d += nd; }
       p.legVisits++;
       if (pts === 180) st.s180++; else if (pts >= 140) st.s140++; else if (pts >= 100) st.s100++; else if (pts >= 60) st.s60++;
@@ -53,7 +54,7 @@ export function replay(match) {
         st.bestLeg = st.bestLeg ? Math.min(st.bestLeg, st.legDarts) : st.legDarts;
         p.legs++; st.legsTotal++;
         if (S.sets > 0 && p.legs >= S.legs) {
-          p.sets++;
+          p.sets++; newSet = true;
           P.forEach((q) => (q.legs = 0));
           if (p.sets >= S.sets) winner = v.p;
         } else if (!S.sets && p.legs >= S.legs) winner = v.p;
@@ -120,4 +121,6 @@ export function undo(match) {
 }
 
 export const avg = (st) => (st.darts ? (st.points / st.darts) * 3 : 0);
+export const legAvg = (st) => (st.legDarts ? (st.legPoints / st.legDarts) * 3 : 0);
+export const setAvg = (st) => (st.setDarts ? (st.setPoints / st.setDarts) * 3 : 0);
 export const avgF9 = (st) => (st.f9d ? (st.f9p / st.f9d) * 3 : 0);

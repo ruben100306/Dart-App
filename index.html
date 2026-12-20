@@ -64,14 +64,12 @@
   <section class="hero"><h1>Neues Spiel</h1><p class="sub">Spieler wählen, Modus einstellen, los.</p></section>
   <form id="setup" class="setup">
     <fieldset class="players wide">
-      <legend>Spieler (1 bis 4)</legend>
-      <div id="slots2" class="pslots"></div>
-      <div class="row">
-        <button type="button" id="addSlot" class="ghost">+ Spieler</button>
-        <button type="button" id="addBot" class="ghost">+ KI-Bot</button>
-        <button type="button" id="newProfile" class="ghost">Neuen Account anlegen</button>
-      </div>
-      <p class="hint">Allein spielen: einfach nur einen Spieler drin lassen.</p>
+      <legend>Wer spielt?</legend>
+      <div class="tiles" id="meTiles"></div>
+      <h4 class="sublg">Gegen wen?</h4>
+      <div class="tiles" id="oppTiles"></div>
+      <div id="botPick" class="botpick hidden"><span class="hint">Stärke der KI</span><div class="chips" id="botChips"></div></div>
+      <p class="lineup" id="lineup"></p>
     </fieldset>
     <fieldset>
       <legend>Spiel</legend>
@@ -99,9 +97,9 @@
       </div>
     </fieldset>
     <fieldset class="row2">
-      <label>Legs (First to)<input type="number" id="legs" min="1" max="21" value="3"></label>
-      <label>Sets (0 = ohne)<input type="number" id="sets" min="0" max="13" value="0"></label>
-      <label class="span2">Wer beginnt?<select id="starter"></select></label>
+      <div class="stepper"><span>Legs (First to)</span><div><button type="button" data-step="legs:-1" aria-label="Weniger Legs">−</button><input type="number" id="legs" min="1" max="21" value="3" inputmode="numeric"><button type="button" data-step="legs:1" aria-label="Mehr Legs">+</button></div></div>
+      <div class="stepper"><span>Sets (0 = ohne)</span><div><button type="button" data-step="sets:-1" aria-label="Weniger Sets">−</button><input type="number" id="sets" min="0" max="13" value="0" inputmode="numeric"><button type="button" data-step="sets:1" aria-label="Mehr Sets">+</button></div></div>
+      <div class="span2"><span class="hint">Wer beginnt?</span><div class="chips" id="starterChips"></div></div>
     </fieldset>
     <fieldset>
       <legend>Extras</legend>
@@ -110,7 +108,8 @@
       <label class="check"><input type="checkbox" id="optAuto"> Mit Kamera-Autoscore starten</label>
       <label class="check"><input type="checkbox" id="optAutoConfirm" checked> Aufnahme automatisch bestätigen, wenn Darts gezogen werden</label>
     </fieldset>
-    <div class="actions">
+    <div class="startbar">
+      <p id="setupSummary"></p>
       <button type="submit" class="primary big">Spiel starten</button>
     </div>
   </form>
