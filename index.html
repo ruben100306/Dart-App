@@ -39,7 +39,9 @@
       <div class="actions">
         <button id="dNew" class="primary big">Neues Spiel</button>
         <button id="dResume" class="ghost big hidden">Weiterspielen</button>
+        <button id="dOnline" class="ghost big">🌐 Online spielen</button>
         <button id="dTrain" class="ghost big">Training</button>
+        <button id="dTv" class="ghost big">📺 TV</button>
       </div>
       <div class="quickstart" id="quickStart"></div>
     </div>
@@ -146,6 +148,7 @@
     <div class="slots" id="slots"></div>
     <div class="turnactions">
       <button id="undoBtn" class="ghost">↶ Rückgängig</button>
+      <button id="tvBtn" class="ghost" title="Auf dem Fernseher zeigen">📺 TV</button>
       <button id="sheetBtn" class="ghost">Verlauf</button>
       <button id="statsBtn" class="ghost">Statistik</button>
       <button id="quitBtn" class="door" aria-label="Spiel abbrechen" title="Spiel abbrechen"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-5"/><path d="M4 21V4.5a1 1 0 0 1 .8-1l7-1.4a1 1 0 0 1 1.2 1V21z"/><circle cx="10" cy="12" r=".9" fill="currentColor"/><path d="M2 21h20"/></svg></button>
@@ -190,6 +193,23 @@
   </section>
 </main>
 
+<!-- ============ TV ============ -->
+<main id="tvScr" class="screen hidden">
+  <div class="tv">
+    <div class="tvvid"><video id="tvVideo" playsinline muted autoplay></video><div id="tvBoard" class="tvboard"></div></div>
+    <aside class="tvside" id="tvSide"></aside>
+  </div>
+  <button id="tvExit" class="tvexit" aria-label="TV-Ansicht schließen">✕</button>
+</main>
+
+<!-- ============ ONLINE JOIN ============ -->
+<main id="onlineScr" class="screen hidden">
+  <section class="hero"><h1>Online-Duell</h1><p class="sub" id="onSub"></p></section>
+  <fieldset class="players wide"><legend>Wer bist du?</legend><div class="tiles" id="onTiles"></div></fieldset>
+  <div class="actions"><button id="onJoin" class="primary big">Beitreten</button></div>
+  <p class="calstep" id="onStatus"></p>
+</main>
+
 <!-- ============ CAMERAS ============ -->
 <main id="cams" class="screen hidden">
   <section class="hero"><h1>Kameras</h1><p class="sub">Eine Kamera reicht, zwei sind genauer. Das Handy wird über den QR-Code zur zweiten Kamera.</p></section>
@@ -226,7 +246,7 @@
     <ol>
       <li>Kamera seitlich-vorne aufstellen, etwa 40 bis 70 cm vom Board, ganzes Board im Bild. Die zweite Kamera von der anderen Seite.</li>
       <li>Gleichmäßiges Licht, möglichst ein Ring-Licht. Kamera nicht mehr bewegen nach dem Kalibrieren.</li>
-      <li>Kalibrieren: Tippe der Reihe nach auf die Außenkante des Doppelrings in der Mitte von 20, 6, 3 und 11. Die Linien müssen auf dem Board liegen.</li>
+      <li>Kalibrieren: Auf „Kalibrieren“ tippen, die App erkennt das Board automatisch (20 muss oben sein). Gitter prüfen, Speichern. Falls nötig Punkte verschieben.</li>
       <li>Im Spiel: Ein Dart nach dem anderen werfen. Fehler antippen und richtigstellen – das Modell lernt daraus.</li>
     </ol>
     <label class="slider">Empfindlichkeit (wird automatisch angepasst)

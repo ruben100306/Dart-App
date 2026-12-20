@@ -2,6 +2,8 @@
 // the video itself flows directly between the two devices in the local network).
 /* global Peer */
 const PREFIX = 'dartapp-v1-';
+// optional own signalling server (e.g. for tests): localStorage 'dartapp.peerServer' = {"host":..,"port":..,"path":..,"secure":..}
+const SERVER = (() => { try { return JSON.parse(localStorage.getItem('dartapp.peerServer')) || {}; } catch { return {}; } })();
 
 export function pairCode() {
   let c = localStorage.getItem('dartapp.pair');
@@ -17,14 +19,14 @@ export const remoteUrl = (code) => `${location.origin}${location.pathname}?cam=$
 
 // Host side (tablet): waits for phones; calls onStream(stream, peerId) for each phone.
 export class PairHost {
-  constructor(code, { onStream, onStatus, onClose }) {
-    this.code = code; this.onStream = onStream; this.onStatus = onStatus; this.onClose = onClose;
-    this.calls = new Map();
+  constructor(code, { onStream, onStatus, onClose, onTv }) {
+    this.code = code; this.onStream = onStream; this.onStatus = onStatus; this.onClose = onClose; this.onTv = onTv;
+    this.calls = new Map(); this.tvs = new Set();
     this.start();
   }
   start() {
     if (typeof Peer === 'undefined') { this.onStatus?.('error', 'Kopplungs-Bibliothek nicht geladen'); return; }
-    this.peer = new Peer(PREFIX + this.code, { debug: 1 });
+    this.peer = new Peer(PREFIX + this.code, { debug: 1, ...SERVER });
     this.peer.on('open', () => this.onStatus?.('ready', 'Bereit – Handy kann sich verbinden'));
     this.peer.on('call', (call) => {
       call.answer();
@@ -32,7 +34,12 @@ export class PairHost {
       call.on('close', () => { this.calls.delete(call.peer); this.onClose?.(call.peer); this.onStatus?.('ready', 'Handy getrennt – wartet'); });
       call.on('error', () => this.onClose?.(call.peer));
     });
-    this.peer.on('connection', (conn) => { this.conn = conn; });
+    this.peer.on('connection', (conn) => {
+      if (conn.metadata?.role !== 'tv') return;
+      conn.on('open', () => { this.tvs.add(conn); this.onTv?.(conn); });
+      conn.on('close', () => this.tvs.delete(conn));
+      conn.on('error', () => this.tvs.delete(conn));
+    });
     this.peer.on('disconnected', () => { clearTimeout(this.rt); this.rt = setTimeout(() => { try { if (!this.peer.destroyed) this.peer.reconnect(); } catch {} }, 5000); });
     this.peer.on('error', (e) => {
       if (e.type === 'unavailable-id') this.onStatus?.('error', 'Code ist schon in Benutzung (App in anderem Tab offen?)');
@@ -50,7 +57,7 @@ export class PairClient {
   }
   connect() {
     if (typeof Peer === 'undefined') { this.onStatus?.('error', 'Kopplungs-Bibliothek nicht geladen'); return; }
-    this.peer = new Peer({ debug: 1 });
+    this.peer = new Peer({ debug: 1, ...SERVER });
     this.peer.on('open', () => this.callHost());
     this.peer.on('error', (e) => {
       this.onStatus?.('error', e.type === 'peer-unavailable' ? 'Tablet nicht gefunden – ist die Kamera-Seite dort offen?' : 'Fehler: ' + e.type);
@@ -79,4 +86,81 @@ export class PairClient {
     if (sender && track) sender.replaceTrack(track); else this.callHost();
   }
   destroy() { clearTimeout(this.retry); try { this.peer?.destroy(); } catch {} }
+}
+
+// Send state to all connected TVs; (re)start video calls to them.
+PairHost.prototype.broadcast = function (msg) { for (const c of this.tvs) { try { c.open && c.send(msg); } catch {} } };
+PairHost.prototype.callTv = function (conn, stream) {
+  if (!stream || !this.peer) return;
+  try { conn._call?.close(); } catch {}
+  conn._call = this.peer.call(conn.peer, stream);
+};
+
+// TV side: shows state + video sent by the tablet.
+export class TvClient {
+  constructor(code, { onState, onStream, onStatus }) {
+    this.code = code; this.onState = onState; this.onStream = onStream; this.onStatus = onStatus;
+    this.connect();
+  }
+  connect() {
+    if (typeof Peer === 'undefined') { this.onStatus?.('error', 'Bibliothek nicht geladen'); return; }
+    this.peer = new Peer({ debug: 1, ...SERVER });
+    this.peer.on('open', () => this.join());
+    this.peer.on('call', (call) => { call.answer(); call.on('stream', (s) => this.onStream?.(s)); });
+    this.peer.on('error', (e) => { this.onStatus?.('error', e.type === 'peer-unavailable' ? 'Tablet nicht gefunden – ist die App dort offen?' : 'Fehler: ' + e.type); this.retry(); });
+  }
+  join() {
+    this.onStatus?.('connecting', 'Verbinde mit dem Tablet …');
+    const c = this.peer.connect(PREFIX + this.code, { metadata: { role: 'tv' }, reliable: true });
+    c.on('open', () => this.onStatus?.('connected', 'Verbunden'));
+    c.on('data', (d) => this.onState?.(d));
+    c.on('close', () => { this.onStatus?.('error', 'Verbindung getrennt – versuche erneut …'); this.retry(); });
+  }
+  retry() { clearTimeout(this.rt); this.rt = setTimeout(() => { if (this.peer && !this.peer.destroyed) this.join(); }, 3000); }
+}
+
+// ---------- Online games (peer to peer, one host and one guest) ----------
+const ONLINE = PREFIX + 'on-';
+export function onlineCode() {
+  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  return Array.from({ length: 5 }, () => A[Math.floor(Math.random() * A.length)]).join('');
+}
+export class OnlineHost {
+  constructor(code, { onMsg, onStatus, onJoin }) {
+    this.code = code; this.onMsg = onMsg; this.onStatus = onStatus; this.onJoin = onJoin;
+    if (typeof Peer === 'undefined') { onStatus?.('error', 'Bibliothek nicht geladen'); return; }
+    this.peer = new Peer(ONLINE + code, { debug: 1, ...SERVER });
+    this.peer.on('open', () => onStatus?.('ready', 'Warte auf Gegner …'));
+    this.peer.on('connection', (conn) => {
+      conn.on('open', () => { try { this.conn?.close(); } catch {} this.conn = conn; onStatus?.('connected', 'Gegner verbunden'); });
+      conn.on('data', (d) => { if (conn === this.conn) this.onMsg?.(d); });
+      conn.on('close', () => { if (conn === this.conn) onStatus?.('lost', 'Gegner getrennt – wartet auf Wiederverbindung …'); });
+    });
+    this.peer.on('disconnected', () => { clearTimeout(this.rt); this.rt = setTimeout(() => { try { if (!this.peer.destroyed) this.peer.reconnect(); } catch {} }, 3000); });
+    this.peer.on('error', (e) => onStatus?.('error', e.type === 'unavailable-id' ? 'Raum-Code belegt' : 'Verbindungsfehler: ' + e.type));
+  }
+  send(m) { try { this.conn?.open && this.conn.send(m); } catch {} }
+  get connected() { return !!this.conn?.open; }
+  destroy() { clearTimeout(this.rt); try { this.peer?.destroy(); } catch {} }
+}
+export class OnlineGuest {
+  constructor(code, { onMsg, onStatus, onOpen }) {
+    this.code = code; this.onMsg = onMsg; this.onStatus = onStatus; this.onOpen = onOpen;
+    if (typeof Peer === 'undefined') { onStatus?.('error', 'Bibliothek nicht geladen'); return; }
+    this.peer = new Peer({ debug: 1, ...SERVER });
+    this.peer.on('open', () => this.join());
+    this.peer.on('error', (e) => { onStatus?.('error', e.type === 'peer-unavailable' ? 'Spiel nicht gefunden – ist der Link richtig und das Spiel beim Gastgeber offen?' : 'Verbindungsfehler: ' + e.type); this.retry(); });
+    this.peer.on('disconnected', () => { try { if (!this.peer.destroyed) this.peer.reconnect(); } catch {} });
+  }
+  join() {
+    this.onStatus?.('connecting', 'Verbinde …');
+    const c = this.peer.connect(ONLINE + this.code, { reliable: true });
+    c.on('open', () => { this.conn = c; this.onStatus?.('connected', 'Verbunden'); this.onOpen?.(); });
+    c.on('data', (d) => this.onMsg?.(d));
+    c.on('close', () => { this.onStatus?.('lost', 'Verbindung weg – versuche erneut …'); this.retry(); });
+  }
+  retry() { clearTimeout(this.rt); this.rt = setTimeout(() => { if (this.peer && !this.peer.destroyed && !this.conn?.open) this.join(); }, 3000); }
+  send(m) { try { this.conn?.open && this.conn.send(m); } catch {} }
+  get connected() { return !!this.conn?.open; }
+  destroy() { clearTimeout(this.rt); try { this.peer?.destroy(); } catch {} }
 }

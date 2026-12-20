@@ -1,0 +1,36 @@
+<!DOCTYPE html><html><body><canvas id="c" width="1280" height="720"></canvas>
+<script type="module">
+import { boardSVG } from '../js/board.js';
+import { autoCalibrate, CAL_TARGETS } from '../js/vision.js';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const img = new Image();
+img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(boardSVG().replace('<svg ', '<svg width="920" height="920" '));
+await img.decode();
+const out = [];
+const cases = [
+  { S: 1.5, a: 1, b: 0, c: 0, d: 1, e: 640, f: 360, rot: 0 },
+  { S: 1.4, a: 1, b: 0.08, c: -0.15, d: 0.78, e: 620, f: 370, rot: 0 },
+  { S: 1.2, a: 0.8, b: -0.1, c: 0.12, d: 0.95, e: 700, f: 340, rot: 0 },
+  { S: 1.6, a: 1, b: 0, c: 0, d: 0.7, e: 600, f: 380, rot: 8 },
+  { S: 1.0, a: 1.1, b: 0.15, c: -0.05, d: 0.85, e: 560, f: 360, rot: -6 },
+];
+for (const k of cases) {
+  ctx.setTransform(1,0,0,1,0,0);
+  const g = ctx.createLinearGradient(0,0,1280,720); g.addColorStop(0,'#5a5148'); g.addColorStop(1,'#2d2a26'); ctx.fillStyle = g; ctx.fillRect(0,0,1280,720);
+  ctx.fillStyle = '#7a2a20'; ctx.fillRect(40, 40, 120, 640); // reddish clutter on the wall
+  const r = k.rot * Math.PI / 180, cr = Math.cos(r), sr = Math.sin(r);
+  // board mm -> px: M * R(rot) ; canvas y down
+  const A = k.S*(k.a*cr + k.c*sr), B = k.S*(k.b*cr + k.d*sr), C = k.S*(-k.a*sr + k.c*cr), D = k.S*(-k.b*sr + k.d*cr);
+  ctx.setTransform(A, B, C, D, k.e, k.f);
+  ctx.drawImage(img, -230, -230, 460, 460);
+  ctx.setTransform(1,0,0,1,0,0);
+  const id = ctx.getImageData(0,0,1280,720), Dd = id.data;
+  for (let i=0;i<Dd.length;i+=4){ const n=(Math.random()-.5)*16; Dd[i]+=n; Dd[i+1]+=n; Dd[i+2]+=n; } ctx.putImageData(id,0,0);
+  const truth = CAL_TARGETS.map(t => ({ x: (k.e + A*t.x + C*(-t.y)) / 1280, y: (k.f + B*t.x + D*(-t.y)) / 720 }));
+  const res = autoCalibrate(cv);
+  if (res.error) { out.push('ERR ' + res.error + JSON.stringify(res.dbg) + ' truthC ' + (k.e/1280*480).toFixed(0)+','+(k.f/720*270).toFixed(0)); continue; }
+  const err = res.points.map((p,i) => Math.hypot((p.x-truth[i].x)*1280, (p.y-truth[i].y)*720));
+  out.push(`q ${res.quality.toFixed(2)} errPx ${err.map(e=>e.toFixed(1)).join(',')}`);
+}
+window.RESULT = out;
+</script></body></html>

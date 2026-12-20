@@ -19,7 +19,7 @@ function emptyStats() {
 
 export function replay(match) {
   const S = match.settings, n = S.players.length;
-  const P = S.players.map((p) => ({ name: p.name, bot: p.bot || null, legs: 0, sets: 0, rest: S.start, opened: S.in !== 'double', stats: emptyStats(), lastVisit: null, legVisits: 0 }));
+  const P = S.players.map((p) => ({ name: p.name, bot: p.bot || null, remote: !!p.remote, legs: 0, sets: 0, rest: S.start, opened: S.in !== 'double', stats: emptyStats(), lastVisit: null, legVisits: 0 }));
   let winner = -1, current = 0, legIdx = 0, newSet = true;
   match.legs.forEach((leg, li) => {
     legIdx = li;

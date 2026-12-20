@@ -92,6 +92,41 @@ export class Detector {
     this.mask = m; this.maskCount = n || 1;
   }
   resetReference() { this.ref = null; this.state = 'idle'; }
+  // full-resolution grey frame (for sub-pixel tip refinement)
+  grabFull(video) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw) return null;
+    const c = (this.fc ||= document.createElement('canvas')), x = (this.fctx ||= c.getContext('2d', { willReadFrequently: true }));
+    const sc = Math.min(1, 1280 / vw);
+    const W = Math.round(vw * sc), H = Math.round(vh * sc);
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    x.drawImage(video, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
+    for (let i = 0, j = 0; j < g.length; i += 4, j++) {
+      const r = d[i], gg = d[i + 1], b = d[i + 2];
+      g[j] = Math.min(255, (((r * 77 + gg * 150 + b * 29) >> 8) * 3 + (Math.max(r, gg, b) - Math.min(r, gg, b)) * 2) / 4);
+    }
+    return { g, W, H };
+  }
+  setRef(g, video) { this.ref = g; this.fullRef = video ? this.grabFull(video) : null; }
+  // Look at the tip region in full resolution and move the tip to the furthest changed pixel along the dart axis.
+  refineTip(hit, video) {
+    const fr = this.fullRef; if (!fr) return hit;
+    const cur = this.grabFull(video); if (!cur || cur.W !== fr.W) return hit;
+    const s = fr.W / this.canvas.width, cx = hit.x * s, cy = hit.y * s, Rw = Math.round(14 * s);
+    const T = this.diffThreshold, pts = [];
+    for (let y = Math.max(0, Math.round(cy - Rw)); y < Math.min(fr.H, cy + Rw); y++)
+      for (let x = Math.max(0, Math.round(cx - Rw)); x < Math.min(fr.W, cx + Rw); x++) {
+        const i = y * fr.W + x;
+        if (Math.abs(cur.g[i] - fr.g[i]) > T) pts.push([x, y, (x - cx) * hit.dx + (y - cy) * hit.dy]);
+      }
+    if (pts.length < 6) return hit;
+    pts.sort((a, b) => b[2] - a[2]);
+    const top = pts.slice(0, Math.max(3, Math.round(pts.length * 0.04)));
+    const tx = top.reduce((a, p) => a + p[0], 0) / top.length, ty = top.reduce((a, p) => a + p[1], 0) / top.length;
+    if (Math.hypot(tx - cx, ty - cy) > Rw) return hit;
+    return { ...hit, x: tx / s, y: ty / s, refined: true };
+  }
   // Returns event: null | {type:'dart', x, y, conf, img} | {type:'clear'} | {type:'motion'}
   process(video) {
     if (!this.cal) return null;
@@ -99,7 +134,7 @@ export class Detector {
     if (!g) return null;
     const W = this.canvas.width, H = this.canvas.height;
     if (!this.mask) this.buildMask();
-    if (!this.ref) { this.ref = g; this.prev = g; return null; }
+    if (!this.ref) { this.setRef(g, video); this.prev = g; return null; }
     const T = this.diffThreshold, m = this.mask;
     let motion = 0, change = 0;
     for (let i = 0; i < g.length; i++) {
@@ -117,13 +152,14 @@ export class Detector {
     // scene is still
     if (this.state === 'busy') {
       // big change happened (hand / pulling darts): accept new reference
-      this.state = 'idle'; this.ref = g;
+      this.state = 'idle'; this.setRef(g, video);
       return { type: 'clear' };
     }
     if (cf < 0.0006) return null; // nothing new
-    if (cf > 0.12) { this.ref = g; return { type: 'clear' }; }
-    const hit = this.findDart(g, W, H, T);
-    this.ref = g; // absorb dart into reference
+    if (cf > 0.12) { this.setRef(g, video); return { type: 'clear' }; }
+    let hit = this.findDart(g, W, H, T);
+    if (hit) hit = this.refineTip(hit, video);
+    this.setRef(g, video); // absorb dart into reference
     if (!hit) return { type: 'noise' };
     const b = apply(this.cal.H, { x: hit.x / W, y: hit.y / H });
     // board-space vector for one pixel step further along the dart axis towards the tip
@@ -213,4 +249,156 @@ function blur(g, W, H) {
     o[i] = (t[i - (y > 0) * W] + t[i] * 2 + t[i + (y < H - 1) * W]) >> 2;
   }
   return o;
+}
+
+// ---------- Automatic calibration ----------
+// Finds the board by its red/green rings, fits an ellipse to the outer double ring and
+// reads the rotation from the red/green pattern (20 is assumed to be the red double nearest "up").
+// Returns { points (normalised, order 20/6/3/11), quality 0..1 } or { error }.
+export function autoCalibrate(src) {
+  const vw = src.videoWidth || src.width, vh = src.videoHeight || src.height;
+  if (!vw) return { error: 'Kein Bild' };
+  const W = 480, H = Math.round((W * vh) / vw);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(src, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data;
+  const col = new Int8Array(W * H); // 1 red, -1 green
+  let n = 0, sx = 0, sy = 0;
+  for (let i = 0, j = 0; j < col.length; i += 4, j++) {
+    const r = d[i], g = d[i + 1], b = d[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (mx < 50 || mx - mn < 40) continue;
+    if (r === mx && r > g * 1.5 && r > b * 1.3) col[j] = 1;
+    else if (g === mx && g > r * 1.2 && g > b * 1.05) col[j] = -1;
+    else continue;
+    n++; sx += j % W; sy += (j / W) | 0;
+  }
+  if (n < 400) return { error: 'Kein Board gefunden. Ist das ganze Board gut beleuchtet im Bild?' };
+  // Keep only pixels where red AND green are close together: that happens on the board's rings
+  // (alternating segments), not on a red wall or a green plant.
+  const ir = new Int32Array((W + 1) * (H + 1)), ig = new Int32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) for (let x0 = 0; x0 < W; x0++) {
+    const j = y * W + x0, k = (y + 1) * (W + 1) + x0 + 1;
+    ir[k] = (col[j] === 1) + ir[k - 1] + ir[k - W - 1] - ir[k - W - 2];
+    ig[k] = (col[j] === -1) + ig[k - 1] + ig[k - W - 1] - ig[k - W - 2];
+  }
+  const box = (I, x1, y1, x2, y2) => I[y2 * (W + 1) + x2] - I[y1 * (W + 1) + x2] - I[y2 * (W + 1) + x1] + I[y1 * (W + 1) + x1];
+  const mixed = [], rw = 5;
+  for (let y = rw; y < H - rw; y += 2) for (let x0 = rw; x0 < W - rw; x0 += 2) {
+    if (!col[y * W + x0]) continue;
+    if (box(ir, x0 - rw, y - rw, x0 + rw + 1, y + rw + 1) >= 3 && box(ig, x0 - rw, y - rw, x0 + rw + 1, y + rw + 1) >= 3) mixed.push([x0, y]);
+  }
+  if (mixed.length < 40) return { error: 'Kein Board gefunden. Ist das ganze Board gut beleuchtet im Bild?' };
+  const med = (arr) => { const a = [...arr].sort((p, q) => p - q); return a[a.length >> 1]; };
+  let cx = med(mixed.map((p) => p[0])), cy = med(mixed.map((p) => p[1]));
+  const dists = mixed.map((p) => Math.hypot(p[0] - cx, p[1] - cy)).sort((p, q) => p - q);
+  const rEst = dists[Math.floor(dists.length * 0.95)];
+  // two passes: rays from the (improving) centre to the outermost coloured pixel
+  let fit = null;
+  for (let pass = 0; pass < 3; pass++) {
+    const pts = [], maxR = rEst * 1.35;
+    for (let a = 0; a < 360; a += 1.5) {
+      const ux = Math.cos((a * Math.PI) / 180), uy = Math.sin((a * Math.PI) / 180);
+      let last = -1, gap = 0;
+      for (let r = 4; r < maxR; r++) {
+        const px = Math.round(cx + ux * r), py = Math.round(cy + uy * r);
+        if (px < 0 || py < 0 || px >= W || py >= H) break;
+        if (col[py * W + px]) { last = r; gap = 0; } else if (last > rEst * 0.8 && ++gap > Math.max(6, last * 0.12)) break;
+      }
+      if (last > 8) pts.push([cx + ux * last, cy + uy * last]);
+    }
+    if (pts.length < 60) return { error: 'Board-Rand nicht erkannt', dbg: { cx, cy, rEst, n, mixed: mixed.length, pts: pts.length } };
+    fit = fitEllipseRobust(pts);
+    if (!fit) return { error: 'Board-Form nicht erkannt' };
+    cx = fit.cx; cy = fit.cy;
+  }
+  // affine map board(mm, y up) -> image px
+  const { a, b, th } = fit;
+  const toImg = (bx, by, phi) => {
+    const cp = Math.cos(phi), sp = Math.sin(phi);
+    const rx = (bx * cp - by * sp) / R.doubleOut, ry = (bx * sp + by * cp) / R.doubleOut; // rotate in board space
+    const X = rx * a, Y = -ry * b; // ellipse axes (image y down)
+    return { x: fit.cx + X * Math.cos(th) - Y * Math.sin(th), y: fit.cy + X * Math.sin(th) + Y * Math.cos(th) };
+  };
+  const sample = (p) => { const px = Math.round(p.x), py = Math.round(p.y); return px >= 0 && py >= 0 && px < W && py < H ? col[py * W + px] : 0; };
+  // correlate double + treble ring colours with the expected pattern (index even = red)
+  let best = { score: -Infinity, phis: [] };
+  const scores = [];
+  for (let k = 0; k < 360; k++) {
+    const phi = (k * Math.PI) / 180;
+    let s = 0;
+    for (let i = 0; i < 20; i++) for (const off of [-5, 0, 5]) for (const rr of [166, 103]) {
+      const ang = ((i * 18 + off) * Math.PI) / 180;
+      s += sample(toImg(rr * Math.sin(ang), rr * Math.cos(ang), phi)) * (i % 2 === 0 ? 1 : -1);
+    }
+    scores.push(s);
+    if (s > best.score) best = { score: s };
+  }
+  const quality = Math.max(0, best.score / 120);
+  if (quality < 0.25) return { error: 'Ring-Muster nicht sicher erkannt. Licht verbessern oder Punkte von Hand setzen.', dbg: { fit, q: quality } };
+  // candidates are 36° apart; choose the one that puts 20 nearest to image-up
+  let pick = null;
+  for (let k = 0; k < 360; k++) {
+    if (scores[k] < best.score * 0.85) continue;
+    const phi = (k * Math.PI) / 180, top = toImg(0, R.doubleOut, phi);
+    const up = (fit.cy - top.y) / Math.hypot(top.x - fit.cx, top.y - fit.cy);
+    const sc = up * 1000 + scores[k];
+    if (!pick || sc > pick.sc) pick = { sc, phi };
+  }
+  // fine-tune rotation (0.1° steps) with a denser sampling along segment boundaries
+  const fine = (phi) => {
+    let s2 = 0;
+    for (let i = 0; i < 20; i++) for (const off of [-8, -4, 0, 4, 8]) for (const rr of [164, 168, 101, 105]) {
+      const ang = ((i * 18 + off) * Math.PI) / 180;
+      s2 += sample(toImg(rr * Math.sin(ang), rr * Math.cos(ang), phi)) * (i % 2 === 0 ? 1 : -1);
+    }
+    return s2;
+  };
+  let bestPhi = pick.phi, bestS = fine(pick.phi);
+  for (let dk = -1.5; dk <= 1.5; dk += 0.1) { const ph = pick.phi + (dk * Math.PI) / 180, v = fine(ph); if (v > bestS) { bestS = v; bestPhi = ph; } }
+  pick.phi = bestPhi;
+  const T = CAL_TARGETS.map((t) => toImg(t.x, t.y, pick.phi));
+  return { points: T.map((p) => ({ x: p.x / W, y: p.y / H })), quality: Math.min(1, quality) };
+}
+// general conic fit (least squares with a+c = 1 normalisation), with outlier removal
+function fitEllipseRobust(pts) {
+  let use = pts, e = null;
+  for (let it = 0; it < 4; it++) {
+    e = fitEllipse(use);
+    if (!e) return null;
+    const res = use.map(([x, y]) => Math.abs(ellipseRadiusErr(e, x, y)));
+    const sorted = [...res].sort((p, q) => p - q), lim = sorted[Math.floor(sorted.length * 0.8)] * 1.5 + 0.5;
+    const next = use.filter((_, i) => res[i] <= lim);
+    if (next.length === use.length || next.length < 30) break;
+    use = next;
+  }
+  return e;
+}
+function ellipseRadiusErr(e, x, y) {
+  const dx = x - e.cx, dy = y - e.cy, c = Math.cos(e.th), s = Math.sin(e.th);
+  const u = (dx * c + dy * s) / e.a, v = (-dx * s + dy * c) / e.b;
+  return (Math.hypot(u, v) - 1) * Math.sqrt(e.a * e.b);
+}
+function fitEllipse(pts) {
+  // conic A x² + B xy + C y² + D x + E y + F = 0 ; fix F = -1 after centring for stability
+  const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length, my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  const sc = Math.sqrt(pts.reduce((a, p) => a + (p[0] - mx) ** 2 + (p[1] - my) ** 2, 0) / pts.length) || 1;
+  const M = Array.from({ length: 5 }, () => new Array(5).fill(0)), v = new Array(5).fill(0);
+  for (const [px, py] of pts) {
+    const x = (px - mx) / sc, y = (py - my) / sc, r = [x * x, x * y, y * y, x, y];
+    for (let i = 0; i < 5; i++) { v[i] += r[i]; for (let j = 0; j < 5; j++) M[i][j] += r[i] * r[j]; }
+  }
+  const sol = solve(M, v);
+  if (!sol) return null;
+  const [A, B, C, D, E] = sol, F = -1;
+  const den = B * B - 4 * A * C;
+  if (den >= 0) return null;
+  const x0 = (2 * C * D - B * E) / den, y0 = (2 * A * E - B * D) / den;
+  const th = 0.5 * Math.atan2(B, A - C);
+  const ct = Math.cos(th), st = Math.sin(th);
+  const Ap = A * ct * ct + B * ct * st + C * st * st, Cp = A * st * st - B * ct * st + C * ct * ct;
+  const Fp = A * x0 * x0 + B * x0 * y0 + C * y0 * y0 + D * x0 + E * y0 + F;
+  const a2 = -Fp / Ap, b2 = -Fp / Cp;
+  if (!(a2 > 0 && b2 > 0)) return null;
+  return { cx: mx + x0 * sc, cy: my + y0 * sc, a: Math.sqrt(a2) * sc, b: Math.sqrt(b2) * sc, th };
 }

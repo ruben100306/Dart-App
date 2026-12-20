@@ -2,9 +2,9 @@ import { boardSVG, svgPointToBoard, segmentAt, label, val, MISS, R, ORDER } from
 import { checkouts, minDarts } from './checkout.js';
 import { newMatch, replay, addVisit, undo, visitFromDarts, visitFromTotal, avg, avgF9, legAvg, setAvg } from './game.js';
 import { LEVELS, levelById, botDart } from './bot.js';
-import { Detector, calibrationMatrices, apply, CAL_TARGETS } from './vision.js';
+import { Detector, calibrationMatrices, apply, CAL_TARGETS, autoCalibrate } from './vision.js';
 import { Learner } from './learn.js';
-import { pairCode, newPairCode, remoteUrl, PairHost, PairClient } from './pair.js';
+import { pairCode, newPairCode, remoteUrl, PairHost, PairClient, TvClient, OnlineHost, OnlineGuest, onlineCode } from './pair.js';
 import { players, player, createPlayer, renamePlayer, deletePlayer, history, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG, exportAll, importAll } from './profiles.js';
 import { MODES as TMODES, startTraining } from './training.js';
 
@@ -33,7 +33,7 @@ const learner = new Learner();
 const params = new URLSearchParams(location.search);
 
 // ---------- screens ----------
-const SCREENS = ['home', 'setupScr', 'players', 'train', 'game', 'cams', 'model', 'remote'];
+const SCREENS = ['home', 'setupScr', 'players', 'train', 'game', 'cams', 'model', 'remote', 'tvScr', 'onlineScr'];
 let screen = 'home';
 const NAV = { home: 'navHome', players: 'navPlayers', train: 'navTrain', cams: 'navCams', model: 'navModel' };
 function show(name) {
@@ -145,6 +145,9 @@ $('dashPlayer').onchange = (e) => { store.set('dashPid', e.target.value); render
 $('dNew').onclick = () => show('setupScr');
 $('dResume').onclick = () => show('game');
 $('dTrain').onclick = () => show('train');
+$('dOnline').onclick = () => { slots = [slots?.[0] || defaultSlot(), { type: 'online' }]; show('setupScr'); };
+$('dTv').onclick = () => openTvDialog();
+$('tvBtn').onclick = () => openTvDialog();
 $('quickStart').onclick = (e) => {
   const b = e.target.closest('[data-q]'); if (!b) return;
   const me = defaultSlot();
@@ -159,7 +162,7 @@ $('quickStart').onclick = (e) => {
 let botLevel = store.get('botLevel', 3);
 let slots = store.get('slots', null);
 function defaultSlot() { const pid = store.get('dashPid', '') || players()[0]?.id; return pid && player(pid) ? { type: 'profile', pid } : { type: 'guest', name: 'Spieler 1' }; }
-function slotName(s, i) { return s.type === 'profile' ? player(s.pid)?.name || 'Gelöscht' : s.type === 'bot' ? `KI ${levelById(s.level).name}` : s.name || `Spieler ${i + 1}`; }
+function slotName(s, i) { if (s.type === 'online') return 'Online-Gegner'; return s.type === 'profile' ? player(s.pid)?.name || 'Gelöscht' : s.type === 'bot' ? `KI ${levelById(s.level).name}` : s.name || `Spieler ${i + 1}`; }
 let starterSel = 0;
 const av = (p) => `<i class="av" style="background:${p.color}">${esc(p.name[0] || '?')}</i>`;
 function renderSetup() {
@@ -180,6 +183,7 @@ function renderSetup() {
   const bot = opps.find((o) => o.type === 'bot'), guests = opps.filter((o) => o.type === 'guest');
   $('oppTiles').innerHTML = `<button type="button" class="tile ${opps.length ? '' : 'on'}" data-opp="solo"><i class="av ghost">1</i><b>Niemand (Solo)</b></button>` +
     `<button type="button" class="tile bot ${bot ? 'on' : ''}" data-opp="bot"><i class="av botav">KI</i><b>KI-Bot</b>${bot ? `<small>Stufe ${bot.level}</small>` : ''}</button>` +
+    `<button type="button" class="tile ${opps.some((o) => o.type === 'online') ? 'on' : ''}" data-opp="online"><i class="av onav">🌐</i><b>Online-Gegner</b><small>per Link einladen</small></button>` +
     ps.filter((p) => !(me.type === 'profile' && me.pid === p.id)).map((p) => `<button type="button" class="tile ${hasOpp(p.id) ? 'on' : ''}" data-opp="p:${p.id}">${av(p)}<b>${esc(p.name)}</b></button>`).join('') +
     `<button type="button" class="tile ${guests.length ? 'on' : ''}" data-opp="g"><i class="av ghost">?</i><b>Gast</b>${guests.length > 1 ? `<small>${guests.length}×</small>` : ''}</button>` +
     `<button type="button" class="tile add" data-opp="new"><i class="av ghost">+</i><b>Neuer Spieler</b></button>`;
@@ -225,6 +229,8 @@ $('oppTiles').addEventListener('click', (e) => {
   const b = e.target.closest('[data-opp]'); if (!b) return;
   const v = b.dataset.opp, opps = slots.slice(1);
   const full = slots.length >= 4;
+  if (v === 'online') { slots = opps.some((o) => o.type === 'online') ? [slots[0]] : [slots[0], { type: 'online' }]; return renderSetup(); }
+  slots = slots.filter((o) => o.type !== 'online');
   if (v === 'solo') slots = [slots[0]];
   else if (v === 'bot') { const i = opps.findIndex((o) => o.type === 'bot'); if (i >= 0) slots.splice(i + 1, 1); else if (!full) slots.push({ type: 'bot', level: botLevel }); }
   else if (v === 'g') { if (opps.some((o) => o.type === 'guest')) slots = slots.filter((o, k) => !k || o.type !== 'guest'); else if (!full) slots.push({ type: 'guest', name: 'Gast' }); }
@@ -272,6 +278,7 @@ $('setup').addEventListener('submit', (e) => {
   opts = { caller: $('optCaller').checked, autoConfirm: $('optAutoConfirm').checked, askDarts: $('optAskDarts').checked };
   store.set('opts', opts);
   if ($('optAuto').checked) mode = 'auto';
+  if (slots.some((x) => x.type === 'online')) return startOnlineHost(cfg, slots[0]);
   startMatch(cfg, slots);
 });
 function startMatch(cfg, sl) {
@@ -397,7 +404,11 @@ let botBusy = false;
 function saveMatch() { store.set('match', match); }
 
 const curPlayer = () => st.players[st.current];
-const isBotTurn = () => !!(match && !st.over && curPlayer().bot);
+// input is locked while a bot or the online opponent is throwing
+const isBotTurn = () => !!(match && !st.over && (curPlayer().bot || curPlayer().remote));
+const isRealBot = () => !!(match && !st.over && curPlayer().bot);
+const isRemoteTurn = () => !!(match && !st.over && curPlayer().remote);
+let remoteTurn = [];
 function turnVisit() { return turn.length ? visitFromDarts(st, turn.map((d) => d.throw)) : null; }
 
 function render() {
@@ -417,7 +428,7 @@ function render() {
     const alt = routes[1] ? `<div class="route alt">${routes[1].darts.map((d) => `<span>${label(d)}</span>`).join('')}</div>` : '';
     const lv = p.lastVisit;
     const last = lv ? (lv.bust ? 'Bust' : lv.total) : '–';
-    const tag = p.bot ? `<small>Ø ${levelById(p.bot).avg}</small>` : S.players[i].pid ? '' : '<small>Gast</small>';
+    const tag = p.bot ? `<small>Ø ${levelById(p.bot).avg}</small>` : p.remote ? '<small class="onl">● Online</small>' : S.players[i].pid ? '' : '<small>Gast</small>';
     const col = S.players[i].pid ? player(S.players[i].pid)?.color : null;
     return `<article class="pl ${active ? 'active' : ''}" data-i="${i}">
       <div class="head"><div class="name">${col ? `<i class="av" style="background:${col}">${esc(p.name[0])}</i>` : ''}${esc(p.name)}${tag}</div>
@@ -431,13 +442,16 @@ function render() {
   renderSlots(tv);
   renderTyped();
   $('undoBtn').disabled = botBusy || (!turn.length && !match.legs.some((l) => l.visits.length));
-  document.querySelectorAll('.inputs button').forEach((b) => (b.disabled = isBotTurn()));
+  document.querySelectorAll('.inputs .pane button').forEach((b) => (b.disabled = isBotTurn()));
   renderAutoStatus();
+  afterRender();
 }
 function renderSlots(tv) {
   let h = '';
+  const list = isRemoteTurn() ? remoteTurn.map((t) => ({ throw: t })) : turn;
+  if (isRemoteTurn() && list.length) tv = visitFromDarts(st, remoteTurn);
   for (let i = 0; i < 3; i++) {
-    const d = turn[i];
+    const d = list[i];
     if (d) h += `<button class="slot f ${d.source === 'cam' ? 'cam' : ''} ${d.corrected ? 'fixed' : ''}" data-i="${i}">${label(d.throw)}</button>`;
     else h += `<div class="slot"></div>`;
   }
@@ -546,7 +560,7 @@ $('quitBtn').onclick = () => {
   if (!match) return;
   modal(`<h2>Spiel abbrechen?</h2><p>Das Spiel wird beendet. Die bisherigen Würfe zählen trotzdem in die Statistik der Spieler-Accounts.</p><div class="actions"><button class="ghost" id="qNo">Weiterspielen</button><button class="danger" id="qYes">Abbrechen</button></div>`, () => {
     $('qNo').onclick = closeModal;
-    $('qYes').onclick = () => { saveStats(false); closeModal(); match = null; turn = []; store.del('match'); show('home'); };
+    $('qYes').onclick = () => { if (match.online) netSend({ t: 'quit' }); saveStats(false); closeModal(); match = null; turn = []; store.del('match'); show('home'); };
   });
 };
 // Called after a dart was added/changed. Auto-commits in manual mode.
@@ -571,8 +585,10 @@ function commitTurn() {
   turn = [];
   commitVisit(v);
 }
-function commitVisit(v) {
+function commitVisit(v, fromRemote) {
   const name = curPlayer().name;
+  if (match.online && !fromRemote) netSend({ t: 'visit', v });
+  remoteTurn = []; lastTurnSent = '';
   st = addVisit(match, v);
   saveMatch();
   lastCommit = Date.now();
@@ -593,9 +609,9 @@ $('undoBtn').onclick = () => {
   if (botBusy) return;
   if (turn.length) { turn.pop(); return render(); }
   const v = undo(match);
-  if (v) { saveMatch(); toast(`Rückgängig: ${v.bust ? 'Bust' : v.total} von ${st.players[v.p].name}`); }
+  if (v) { saveMatch(); toast(`Rückgängig: ${v.bust ? 'Bust' : v.total} von ${st.players[v.p].name}`); if (match.online) netSend({ t: 'undo' }); }
   render();
-  if (isBotTurn()) { // don't let the bot immediately rethrow over an undo; undo its visit too
+  if (isRealBot()) { // don't let the bot immediately rethrow over an undo; undo its visit too
     const v2 = undo(match); if (v2) saveMatch(); render();
     maybeBot();
   }
@@ -611,7 +627,7 @@ document.addEventListener('keydown', (e) => {
 
 // ----- bot -----
 async function maybeBot() {
-  if (!isBotTurn() || botBusy) return;
+  if (!isRealBot() || botBusy) return;
   botBusy = true; turn = []; render();
   await sleep(900);
   const level = curPlayer().bot, out = st.settings.out;
@@ -659,7 +675,7 @@ function statsTable() {
 }
 $('statsBtn').onclick = () => { if (!match) return; modal(`<h2>Statistik</h2>${statsTable()}<div class="actions"><button class="ghost" id="mAbort">Spiel beenden</button><button class="primary" id="mClose">Schließen</button></div>`, () => {
   $('mClose').onclick = closeModal;
-  $('mAbort').onclick = () => { saveStats(false); closeModal(); match = null; store.del('match'); toast('Spiel beendet, Statistik gespeichert'); show('home'); };
+  $('mAbort').onclick = () => { if (match.online) netSend({ t: 'quit' }); saveStats(false); closeModal(); match = null; store.del('match'); toast('Spiel beendet, Statistik gespeichert'); show('home'); };
 }); };
 $('sheetBtn').onclick = () => {
   if (!match) return;
@@ -686,6 +702,8 @@ function showWinner() {
     $('wHome').onclick = () => { closeModal(); show('home'); };
     $('wRematch').onclick = () => {
       closeModal();
+      if (match.online?.role === 'guest') { netSend({ t: 'rematch' }); toast('Revanche angefragt …'); return; }
+      if (match.online?.role === 'host') { onlineRematch(); return; }
       const s = match.settings;
       match = newMatch({ ...s, firstStarter: (s.firstStarter + 1) % s.players.length });
       turn = []; saveMatch(); show('game'); maybeBot();
@@ -761,7 +779,7 @@ async function startLocal() {
     c.video.srcObject = c.stream; await c.video.play().catch(() => {});
     setCamStatus(c, c.cal ? 'läuft · kalibriert' : 'läuft · bitte kalibrieren', c.cal ? 'ok' : '');
     c.det.resetReference();
-    listCams(); ensureDetecting(); renderCamStrip();
+    listCams(); ensureDetecting(); renderCamStrip(); refreshTvStreams();
   } catch (e) { setCamStatus(c, 'Kein Zugriff: ' + e.name, 'err'); }
 }
 function stopLocal() { const c = cams.local; c.stream?.getTracks().forEach((t) => t.stop()); c.stream = null; c.video.srcObject = null; setCamStatus(c, 'aus'); renderCamStrip(); }
@@ -783,11 +801,12 @@ function startHost() {
     $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
   } catch { $('qr').textContent = 'QR nicht verfügbar'; }
   host = new PairHost(code, {
+    onTv: (conn) => onTvConnected(conn),
     onStream: async (s) => {
       const c = cams.remote; c.stream = s; c.video.srcObject = s; await c.video.play().catch(() => {});
       $('qrBox').classList.add('hidden'); c.det.resetReference();
       setCamStatus(c, c.cal ? 'verbunden · kalibriert' : 'verbunden · bitte kalibrieren', c.cal ? 'ok' : '');
-      toast('Handy-Kamera verbunden'); ensureDetecting(); renderCamStrip();
+      toast('Handy-Kamera verbunden'); ensureDetecting(); renderCamStrip(); refreshTvStreams();
     },
     onClose: () => { const c = cams.remote; c.stream = null; c.video.srcObject = null; $('qrBox').classList.remove('hidden'); setCamStatus(c, 'getrennt · wartet'); renderCamStrip(); },
     onStatus: (k, msg) => { if (!cams.remote.stream || k === 'connected') setCamStatus(cams.remote, msg, k === 'error' ? 'err' : k === 'connected' ? 'ok' : ''); },
@@ -812,7 +831,7 @@ function calibrate(c) {
   modal(`<h2>${esc(c.name)} kalibrieren</h2>
     <p class="calstep" id="calStep"></p>
     <div class="calwrap"><canvas id="calCv" width="${W}" height="${H}"></canvas></div>
-    <div class="actions"><button class="ghost" id="calSnap">Neues Bild</button><button class="ghost" id="calReset">Punkte löschen</button><button class="ghost" id="calCancel">Abbrechen</button><button class="primary" id="calSave" disabled>Speichern</button></div>`, () => {
+    <div class="actions"><button class="primary" id="calAuto">✨ Automatisch erkennen</button><button class="ghost" id="calSnap">Neues Bild</button><button class="ghost" id="calReset">Punkte von Hand setzen</button><button class="ghost" id="calCancel">Abbrechen</button><button class="primary" id="calSave" disabled>Speichern</button></div>`, () => {
     const cv = $('calCv'), ctx = cv.getContext('2d');
     const frame = document.createElement('canvas'); frame.width = W; frame.height = H;
     const snap = () => frame.getContext('2d').drawImage(v, 0, 0, W, H);
@@ -830,7 +849,7 @@ function calibrate(c) {
         ctx.beginPath(); ctx.arc(p.x * W, p.y * H, 2 * s, 0, 7); ctx.fillStyle = '#2bd4ff'; ctx.fill();
         ctx.font = `bold ${16 * s}px sans-serif`; ctx.fillText(['20', '6', '3', '11'][i], p.x * W + 12 * s, p.y * H - 10 * s);
       });
-      $('calStep').textContent = pts.length < 4 ? `Tippe auf die Außenkante des Doppelrings: ${CAL_TARGETS[pts.length].name} (${pts.length + 1}/4)` : 'Passt das Gitter aufs Board? Punkte kannst du verschieben.';
+      $('calStep').textContent = pts.length < 4 ? `Tippe auf die Außenkante des Doppelrings: ${CAL_TARGETS[pts.length].name} (${pts.length + 1}/4)` : autoMsg || 'Passt das Gitter aufs Board? Punkte kannst du verschieben.';
       $('calSave').disabled = pts.length !== 4;
     };
     const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
@@ -842,8 +861,18 @@ function calibrate(c) {
     });
     cv.addEventListener('pointermove', (e) => { if (drag < 0) return; pts[drag] = pos(e); draw(); });
     cv.addEventListener('pointerup', () => (drag = -1));
+    let autoMsg = '';
+    const runAuto = () => {
+      snap();
+      const r = autoCalibrate(frame);
+      if (r.error) { autoMsg = r.error; toast(r.error, 3500); }
+      else { pts = r.points; autoMsg = 'Board erkannt. Liegt das gelbe Gitter auf den Ringen? Dann Speichern. Sonst Punkte verschieben.'; }
+      draw();
+    };
+    $('calAuto').onclick = runAuto;
     $('calSnap').onclick = () => { snap(); draw(); };
-    $('calReset').onclick = () => { pts = []; draw(); };
+    $('calReset').onclick = () => { pts = []; autoMsg = ''; draw(); };
+    if (!pts.length) setTimeout(runAuto, 50);
     $('calCancel').onclick = closeModal;
     $('calSave').onclick = () => {
       const m = calibrationMatrices(pts);
@@ -970,6 +999,7 @@ function renderAutoStatus() {
   let s;
   if (!any) s = 'Keine Kamera aktiv. Oben unter „Kameras“ starten.';
   else if (!act.length) s = 'Kamera läuft, ist aber noch nicht kalibriert.';
+  else if (isRemoteTurn()) s = `${curPlayer().name} ist online dran.`;
   else if (isBotTurn()) s = 'Die KI ist dran.';
   else {
     const v = turnVisit();
@@ -1053,16 +1083,243 @@ async function remoteMode(code) {
 }
 
 // =====================================================================
+// ONLINE GAMES
+// =====================================================================
+let net = null, lastTurnSent = '', onlinePid = null;
+const netSend = (m) => net?.send(m);
+const onlineUrl = (code) => `${location.origin}${location.pathname}?online=${code}`;
+function qrSvg(text) { try { const q = qrcode(0, 'M'); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch { return ''; } }
+// what the guest sees: the remote flag flips, the host's account ids are not shared
+function guestView(m) {
+  const c = JSON.parse(JSON.stringify(m));
+  c.settings.players = c.settings.players.map((p) => ({ ...p, pid: null, remote: !p.remote }));
+  c.online = { role: 'guest', code: m.online.code };
+  delete c.saved;
+  return c;
+}
+function startOnlineHost(cfg, me) {
+  const code = onlineCode(), url = onlineUrl(code);
+  net?.destroy();
+  modal(`<h2>Online-Spiel</h2><p>Schick deinem Gegner diesen Link. Er öffnet ihn, wählt oder erstellt seinen Account und tritt bei. Das Spiel startet automatisch.</p>
+    <div class="invite"><div class="qrbox">${qrSvg(url)}</div><div><p class="code">${code}</p><p class="hint small">${esc(url)}</p>
+    <div class="actions"><button class="primary" id="olShare">Link teilen</button><button class="ghost" id="olCopy">Kopieren</button></div></div></div>
+    <p class="calstep" id="olStatus">Raum wird geöffnet …</p><div class="actions"><button class="ghost" id="olCancel">Abbrechen</button></div>`, () => {
+    $('olShare').onclick = () => (navigator.share ? navigator.share({ title: 'Dart-Duell', text: 'Spiel Darts online gegen mich:', url }).catch(() => {}) : navigator.clipboard?.writeText(url).then(() => toast('Link kopiert')));
+    $('olCopy').onclick = () => navigator.clipboard?.writeText(url).then(() => toast('Link kopiert'), () => toast(url));
+    $('olCancel').onclick = () => { net?.destroy(); net = null; closeModal(); };
+  });
+  net = new OnlineHost(code, {
+    onStatus: (k, msg) => { const el = $('olStatus'); if (el) el.textContent = msg; if (k === 'lost') toast(msg, 3000); setOnlineBadge(k); },
+    onMsg: (m) => onlineMsg(m, { cfg, me, code }),
+  });
+}
+function onlineRematch() {
+  const s = match.settings, code = match.online.code;
+  match = newMatch({ ...s, firstStarter: (s.firstStarter + 1) % s.players.length });
+  match.online = { role: 'host', code };
+  turn = []; remoteTurn = []; saveMatch();
+  netSend({ t: 'start', match: guestView(match) });
+  show('game');
+}
+function onlineMsg(m, ctx) {
+  const role = match?.online?.role || (ctx ? 'host' : 'guest');
+  if (m.t === 'hello' && role === 'host') {
+    if (match?.online?.code === (ctx?.code || net.code) && !st.over) { netSend({ t: 'sync', match: guestView(match) }); toast(`${m.name} ist wieder da`); return; }
+    const me = ctx.me, cfg = ctx.cfg;
+    let starter = cfg.starter ?? 0; if (starter < 0 || starter > 1) starter = Math.floor(Math.random() * 2);
+    match = newMatch({
+      start: cfg.start, out: cfg.out, in: cfg.in, legs: cfg.legs, sets: cfg.sets, firstStarter: starter,
+      players: [{ name: slotName(me, 0), pid: me.type === 'profile' ? me.pid : null }, { name: String(m.name || 'Gegner').slice(0, 18), remote: true }],
+    });
+    match.online = { role: 'host', code: ctx.code };
+    turn = []; remoteTurn = []; typed = ''; saveMatch();
+    netSend({ t: 'start', match: guestView(match) });
+    closeModal(); show('game');
+    say(`Online-Spiel gegen ${m.name}. Game on.`);
+    return;
+  }
+  if ((m.t === 'start' || m.t === 'sync') && role === 'guest') {
+    match = m.match;
+    const mine = match.settings.players.find((p) => !p.remote);
+    if (mine) mine.pid = onlinePid;
+    st = replay(match); turn = []; remoteTurn = []; saveMatch();
+    closeModal(); show('game');
+    if (m.t === 'start') say('Online-Spiel. Game on.');
+    return;
+  }
+  if (!match?.online) return;
+  if (m.t === 'visit') { if (isRemoteTurn()) commitVisit(m.v, true); else netSend({ t: 'sync', match: role === 'host' ? guestView(match) : match }); }
+  else if (m.t === 'turn') { remoteTurn = m.throws || []; render(); }
+  else if (m.t === 'undo') { const v = undo(match); if (v) { saveMatch(); toast(`Gegner: Rückgängig (${v.bust ? 'Bust' : v.total})`); } render(); }
+  else if (m.t === 'quit') { saveStats(false); toast('Dein Gegner hat das Spiel beendet', 3500); closeModal(); match = null; store.del('match'); show('home'); }
+  else if (m.t === 'rematch' && role === 'host') { closeModal(); onlineRematch(); toast('Revanche!'); }
+}
+// live darts of the current turn for the opponent's screen
+function sendLiveTurn() {
+  if (!match?.online || isRemoteTurn()) return;
+  const k = JSON.stringify(turn.map((d) => d.throw));
+  if (k !== lastTurnSent) { lastTurnSent = k; netSend({ t: 'turn', throws: turn.map((d) => d.throw) }); }
+}
+function setOnlineBadge(k) { document.body.dataset.online = k || ''; }
+// Guest: join screen (?online=CODE)
+function onlineJoin(code) {
+  show('onlineScr');
+  let sel = store.get('dashPid', players()[0]?.id || '') || 'g';
+  const draw = () => {
+    const ps = players();
+    $('onSub').textContent = `Du wurdest zu einem Dart-Duell eingeladen (Raum ${code}). Wähle deinen Spieler oder leg einen neuen an. Deine Statistik wird auf diesem Gerät gespeichert.`;
+    $('onTiles').innerHTML = ps.map((p) => `<button type="button" class="tile ${sel === p.id ? 'on' : ''}" data-p="${p.id}"><i class="av" style="background:${p.color}">${esc(p.name[0])}</i><b>${esc(p.name)}</b></button>`).join('') +
+      `<button type="button" class="tile ${sel === 'g' ? 'on' : ''}" data-p="g"><i class="av ghost">?</i><b>Gast</b></button><button type="button" class="tile add" data-p="new"><i class="av ghost">+</i><b>Neuer Spieler</b></button>` +
+      (sel === 'g' ? `<input id="onGuest" class="guestname" maxlength="18" placeholder="Dein Name" value="${esc(store.get('guestName', ''))}">` : '');
+  };
+  draw();
+  $('onTiles').onclick = (e) => {
+    const b = e.target.closest('[data-p]'); if (!b) return;
+    if (b.dataset.p === 'new') return askName((p) => { sel = p.id; draw(); });
+    sel = b.dataset.p; draw();
+  };
+  $('onJoin').onclick = () => {
+    const name = sel === 'g' ? ($('onGuest')?.value.trim() || 'Gast') : player(sel)?.name;
+    if (sel === 'g') store.set('guestName', name);
+    onlinePid = sel === 'g' ? null : sel;
+    store.set('onlineGuest', { code, pid: onlinePid, name });
+    $('onJoin').disabled = true;
+    connectGuest(code, name);
+  };
+}
+function connectGuest(code, name) {
+  net?.destroy();
+  net = new OnlineGuest(code, {
+    onOpen: () => netSend({ t: 'hello', name }),
+    onStatus: (k, msg) => { const el = $('onStatus'); if (el) el.textContent = k === 'connected' ? 'Verbunden – warte auf den Spielstart …' : msg; if (k === 'lost' && screen === 'game') toast(msg, 3000); setOnlineBadge(k); },
+    onMsg: (m) => onlineMsg(m),
+  });
+}
+// after a reload: reconnect a running online match
+function resumeOnline() {
+  if (!match?.online || st.over) return;
+  if (match.online.role === 'host') {
+    net = new OnlineHost(match.online.code, { onStatus: (k, msg) => { setOnlineBadge(k); if (k !== 'ready') toast(msg, 2500); }, onMsg: (m) => onlineMsg(m, { code: match.online.code }) });
+  } else {
+    const g = store.get('onlineGuest', {}); onlinePid = g.pid || null;
+    const mine = match.settings.players.find((p) => !p.remote);
+    connectGuest(match.online.code, mine?.name || g.name || 'Gast');
+  }
+}
+
+// =====================================================================
+// TV VIEW
+// =====================================================================
+function tvState() {
+  if (!match) return { idle: true };
+  st = st || replay(match);
+  const S = st.settings, tvv = turnVisit();
+  const list = isRemoteTurn() ? remoteTurn : turn.map((d) => d.throw);
+  return {
+    info: `${S.start} · ${S.out === 'double' ? 'Double Out' : S.out === 'master' ? 'Master Out' : 'Single Out'} · Leg ${st.legIdx + 1}${S.sets ? ' · First to ' + S.sets + ' Sets' : ' · First to ' + S.legs}`,
+    sets: !!S.sets, over: st.over, winner: st.over ? st.players[st.winner].name : null,
+    turn: list.map((t) => label(t)), pos: turn.map((d) => d.pos || null),
+    total: tvv ? (tvv.bust ? 'BUST' : tvv.total) : null,
+    players: st.players.map((p, i) => {
+      const active = i === st.current && !st.over;
+      let rest = p.rest, left = 3;
+      if (active && tvv) { rest = tvv.bust ? p.rest : p.rest - tvv.total; left = 3 - list.length; }
+      const r = rest <= 170 && left > 0 ? checkouts(rest, left, S.out, 1)[0] : null;
+      const col = S.players[i].pid ? player(S.players[i].pid)?.color : null;
+      return { name: p.name, color: col, active, rest, legs: p.legs, sets: p.sets, legAvg: legAvg(p.stats), avg: avg(p.stats), last: p.lastVisit ? (p.lastVisit.bust ? 'Bust' : p.lastVisit.total) : '–', route: r ? r.darts.map((d) => ({ l: label(d), d: d.m === 2 })) : [] };
+    }),
+  };
+}
+function renderTV(s) {
+  const side = $('tvSide');
+  if (!s || s.idle) { side.innerHTML = '<div class="tvidle"><h2>Dartapp</h2><p>Warte auf ein Spiel …</p></div>'; return; }
+  const n = s.players.length;
+  side.innerHTML = `<div class="tvinfo">${esc(s.info)}</div>` + s.players.map((p) => `<div class="tvp ${p.active ? 'on' : ''} n${n}">
+      <div class="tvph"><span class="tvname">${p.color ? `<i class="av" style="background:${p.color}">${esc(p.name[0])}</i>` : ''}${esc(p.name)}</span><span class="tvtally">${s.sets ? `<b>${p.sets}</b><small>Sets</small>` : ''}<b>${p.legs}</b><small>Legs</small></span></div>
+      <div class="tvrest">${p.rest}</div>
+      <div class="tvroute">${p.active ? p.route.map((r) => `<span class="${r.d ? 'd' : ''}">${esc(r.l)}</span>`).join('') : ''}</div>
+      <div class="tvstats"><span>Leg Ø <b>${fmt(p.legAvg)}</b></span><span>Match Ø <b>${fmt(p.avg)}</b></span><span>Letzte <b>${p.last}</b></span></div>
+    </div>`).join('') +
+    `<div class="tvturn">${[0, 1, 2].map((i) => `<span class="${s.turn[i] ? 'f' : ''}">${s.turn[i] ? esc(s.turn[i]) : ''}</span>`).join('')}<em>${s.total ?? ''}</em></div>` +
+    (s.over ? `<div class="tvwin">🏆 ${esc(s.winner)} gewinnt!</div>` : '');
+  // board fallback (no video): show the current darts on a board
+  const marks = $('tvBoard').querySelector('.marks');
+  if (marks) marks.innerHTML = (s.pos || []).filter(Boolean).map((p) => `<circle cx="${p.x}" cy="${-p.y}" r="7" fill="#2bd4ff" stroke="#000" stroke-width="2"/>`).join('');
+}
+function tvVideo(stream) {
+  const v = $('tvVideo');
+  if (stream) { if (v.srcObject !== stream) { v.srcObject = stream; v.play().catch(() => {}); } }
+  else v.srcObject = null;
+  $('tvBoard').classList.toggle('hidden', !!stream);
+}
+const bestStream = () => cams.remote.stream || cams.local.stream || null;
+let tvLocal = false;
+function openTvLocal() {
+  tvLocal = true; document.body.classList.add('tvmode'); show('tvScr');
+  tvVideo(bestStream()); renderTV(tvState());
+  document.documentElement.requestFullscreen?.().catch(() => {});
+}
+$('tvExit').onclick = () => { tvLocal = false; document.body.classList.remove('tvmode'); if (document.fullscreenElement) document.exitFullscreen?.(); show(match && !st.over ? 'game' : 'home'); };
+function openTvDialog() {
+  const code = pairCode(), url = `${location.origin}${location.pathname}?tv=${code}`;
+  modal(`<h2>Auf dem Fernseher zeigen</h2>
+    <div class="tvopts">
+      <article class="card"><h3>1 · Dieses Gerät spiegeln</h3><p class="hint">Bildschirm per AirPlay, Chromecast oder HDMI auf den Fernseher bringen und hier die TV-Ansicht öffnen.</p><button class="primary" id="tvHere">TV-Ansicht öffnen</button></article>
+      <article class="card"><h3>2 · Fernseher oder Laptop als Anzeige</h3><p class="hint">Im Browser des Fernsehers (oder eines Laptops am Fernseher) diesen Link öffnen. Kamerabild und Spielstand kommen live vom Tablet.</p>
+        <div class="invite"><div class="qrbox">${qrSvg(url)}</div><div><p class="code">${code}</p><p class="hint small">${esc(url)}</p><button class="ghost" id="tvCopy">Link kopieren</button><p class="hint" id="tvCount">${host?.tvs?.size ? host.tvs.size + ' Anzeige verbunden' : 'Noch keine Anzeige verbunden'}</p></div></div></article>
+    </div><div class="actions"><button class="ghost" id="tvClose">Schließen</button></div>`, () => {
+    $('tvHere').onclick = () => { closeModal(); openTvLocal(); };
+    $('tvCopy').onclick = () => navigator.clipboard?.writeText(url).then(() => toast('Link kopiert'), () => toast(url));
+    $('tvClose').onclick = closeModal;
+  });
+}
+// called after every render: push state to TV(s) and the online opponent
+let tvTimer = null;
+function afterRender() {
+  sendLiveTurn();
+  clearTimeout(tvTimer);
+  tvTimer = setTimeout(() => {
+    const s = tvState();
+    if (tvLocal && screen === 'tvScr') renderTV(s);
+    if (host?.tvs?.size) host.broadcast({ t: 'state', s });
+  }, 60);
+}
+function onTvConnected(conn) {
+  try { conn.send({ t: 'state', s: tvState() }); } catch {}
+  host.callTv(conn, bestStream());
+  toast('Fernseher verbunden');
+}
+function refreshTvStreams() { if (host?.tvs) for (const c of host.tvs) host.callTv(c, bestStream()); if (tvLocal) tvVideo(bestStream()); }
+// TV device mode (?tv=CODE)
+function tvRemoteMode(code) {
+  document.body.classList.add('tvmode', 'tvremote'); show('tvScr');
+  renderTV({ idle: true });
+  const go = () => new TvClient(code, {
+    onState: (m) => m?.t === 'state' && renderTV(m.s),
+    onStream: (s) => tvVideo(s),
+    onStatus: (k, msg) => { if (k !== 'connected') $('tvSide').querySelector('.tvidle p') && ($('tvSide').querySelector('.tvidle p').textContent = msg); },
+  });
+  (async () => { for (let i = 0; i < 50 && typeof Peer === 'undefined'; i++) await sleep(100); go(); keepAwake(); })();
+}
+
+// =====================================================================
 // BOOT
 // =====================================================================
 renderNums();
+$('tvBoard').innerHTML = boardSVG();
 document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.mode === mode));
 ['total', 'darts', 'auto'].forEach((x) => $('pane-' + x).classList.toggle('hidden', x !== mode));
 $('game').classList.toggle('m-darts', mode === 'darts');
 renderCamStrip();
-if (params.get('cam')) remoteMode(params.get('cam').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+const clean = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+if (params.get('cam')) remoteMode(clean(params.get('cam')));
+else if (params.get('tv')) tvRemoteMode(clean(params.get('tv')));
 else {
-  if (match && !st.over) { show('game'); maybeBot(); } else show('home');
+  const oc = params.get('online') && clean(params.get('online'));
+  (async () => { for (let i = 0; i < 50 && typeof Peer === 'undefined'; i++) await sleep(100);
+    if (oc && !(match?.online?.code === oc && !st.over)) onlineJoin(oc); else resumeOnline(); })();
+  if (oc) window.history.replaceState(null, '', location.pathname);
+  if (match && !st.over && !oc) { show('game'); maybeBot(); } else if (!oc) show('home');
   addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
   (async () => { for (let i = 0; i < 50 && typeof Peer === 'undefined'; i++) await sleep(100); if (!host && typeof Peer !== 'undefined') startHost(); })();
 }
