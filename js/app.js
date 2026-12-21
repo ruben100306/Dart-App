@@ -2,7 +2,7 @@ import { boardSVG, svgPointToBoard, segmentAt, label, val, MISS, R, ORDER, segme
 import { checkouts, minDarts } from './checkout.js';
 import { newMatch, replay, addVisit, undo, visitFromDarts, visitFromTotal, avg, avgF9, legAvg, setAvg } from './game.js';
 import { LEVELS, levelById, botDart } from './bot.js';
-import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration } from './vision.js';
+import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration, fitFromTaps } from './vision.js';
 import { Learner } from './learn.js';
 import { pairCode, newPairCode, remoteUrl, PairHost, PairClient, TvClient, OnlineHost, OnlineGuest, onlineCode } from './pair.js';
 import { players, player, createPlayer, renamePlayer, deletePlayer, history, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG, exportAll, importAll } from './profiles.js';
@@ -841,7 +841,7 @@ function calibrate(c) {
   modal(`<h2>${esc(c.name)} kalibrieren</h2>
     <p class="calstep" id="calStep"></p>
     <div class="calwrap"><canvas id="calCv" width="${W}" height="${H}"></canvas></div>
-    <div class="actions"><button class="primary" id="calAuto">✨ Automatisch erkennen</button><button class="ghost" id="calSnap">Neues Bild</button><button class="ghost" id="calReset">Punkte von Hand setzen</button><button class="ghost" id="calCancel">Abbrechen</button><button class="primary" id="calSave" disabled>Speichern</button></div>`, () => {
+    <div class="actions"><button class="primary" id="calAuto">✨ Automatisch erkennen</button><button class="ghost" id="calSnap">Neues Bild</button><button class="ghost" id="calReset">2 Punkte antippen</button><button class="ghost" id="calCancel">Abbrechen</button><button class="primary" id="calSave" disabled>Speichern</button></div>`, () => {
     const cv = $('calCv'), ctx = cv.getContext('2d');
     const frame = document.createElement('canvas'); frame.width = W; frame.height = H;
     const snap = () => frame.getContext('2d').drawImage(v, 0, 0, W, H);
@@ -854,36 +854,54 @@ function calibrate(c) {
         const m = calibrationMatrices(pts);
         if (m) drawWire(ctx, m.Hi, W, H, s);
       }
-      pts.forEach((p, i) => {
+      if (taps) taps.forEach((p, i) => {
+        ctx.beginPath(); ctx.arc(p.x * W, p.y * H, 10 * s, 0, 7); ctx.lineWidth = 4 * s; ctx.strokeStyle = '#ff9f1c'; ctx.stroke();
+        ctx.font = `bold ${16 * s}px sans-serif`; ctx.fillStyle = '#ff9f1c'; ctx.fillText(i ? 'D20' : 'Bull', p.x * W + 12 * s, p.y * H - 10 * s);
+      });
+      if (!taps) pts.forEach((p, i) => {
         ctx.beginPath(); ctx.arc(p.x * W, p.y * H, 9 * s, 0, 7); ctx.lineWidth = 3 * s; ctx.strokeStyle = '#2bd4ff'; ctx.stroke();
         ctx.beginPath(); ctx.arc(p.x * W, p.y * H, 2 * s, 0, 7); ctx.fillStyle = '#2bd4ff'; ctx.fill();
         ctx.font = `bold ${16 * s}px sans-serif`; ctx.fillText(['20', '6', '3', '11'][i], p.x * W + 12 * s, p.y * H - 10 * s);
       });
-      $('calStep').textContent = pts.length < 4 ? `Tippe auf die Außenkante des Doppelrings: ${CAL_TARGETS[pts.length].name} (${pts.length + 1}/4)` : autoMsg || 'Passt das Gitter aufs Board? Punkte kannst du verschieben.';
-      $('calSave').disabled = pts.length !== 4;
+      $('calStep').textContent = taps ? (autoMsg && !taps.length ? autoMsg + ' ' : '') + (taps.length ? 'Jetzt auf die Doppel-20 tippen (rotes Feld oben in der 20).' : 'Tippe auf die Mitte der Scheibe (Bull).')
+        : pts.length < 4 ? `Tippe auf die Außenkante des Doppelrings: ${CAL_TARGETS[pts.length].name} (${pts.length + 1}/4)` : autoMsg || 'Passt das Gitter aufs Board? Punkte kannst du verschieben.';
+      $('calSave').disabled = pts.length !== 4 || !!taps;
     };
     const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
     cv.addEventListener('pointerdown', (e) => {
       const p = pos(e), r = cv.getBoundingClientRect();
+      if (taps) {
+        taps.push(p); autoMsg = ''; draw();
+        if (taps.length === 2) {
+          const [c0, c1] = taps; autoMsg = 'Justiere …'; draw();
+          setTimeout(() => {
+            const f = fitFromTaps(frame, c0, c1);
+            if (f.error) { taps = []; autoMsg = f.error; toast(f.error, 3500); }
+            else { taps = null; pts = f.points; score = f.score; autoMsg = `Passt (Genauigkeit ${Math.round(f.score * 100)} %). Liegt das gelbe Gitter auf der Scheibe? Dann Speichern.`; }
+            draw();
+          }, 30);
+        }
+        return;
+      }
       drag = pts.findIndex((q) => Math.hypot((q.x - p.x) * r.width, (q.y - p.y) * r.height) < 28);
       if (drag < 0 && pts.length < 4) { pts.push(p); drag = pts.length - 1; }
       cv.setPointerCapture(e.pointerId); draw();
     });
     cv.addEventListener('pointermove', (e) => { if (drag < 0) return; pts[drag] = pos(e); score = null; draw(); });
     cv.addEventListener('pointerup', () => (drag = -1));
-    let autoMsg = '', score = null;
+    let autoMsg = '', score = null, taps = null;
     const runAuto = () => {
       snap(); autoMsg = 'Suche die Scheibe …'; draw();
       setTimeout(() => {
         const r = findBoard(frame);
-        if (r.error) { autoMsg = r.error + ' Du kannst die 4 Punkte auch grob antippen, die App justiert sie dann selbst.'; toast(r.error, 3500); }
-        else { pts = r.points; score = r.score; autoMsg = `Scheibe erkannt (Passgenauigkeit ${Math.round(r.score * 100)} %). Liegt das gelbe Gitter auf den Drähten? Dann Speichern.`; }
+        if (r.error) { autoMsg = 'Automatisch nicht gefunden.'; taps = []; toast(r.error, 3500); }
+        else { taps = null; pts = r.points; score = r.score; autoMsg = `Scheibe erkannt (Passgenauigkeit ${Math.round(r.score * 100)} %). Liegt das gelbe Gitter auf den Drähten? Dann Speichern.`; }
         draw();
       }, 30);
     };
     $('calAuto').onclick = runAuto;
     $('calSnap').onclick = () => { snap(); draw(); };
-    $('calReset').onclick = () => { pts = []; autoMsg = ''; score = null; draw(); };
+    $('calReset').onclick = () => { taps = []; autoMsg = ''; score = null; draw(); };
     if (!pts.length) setTimeout(runAuto, 50);
     $('calCancel').onclick = closeModal;
     $('calSave').onclick = () => {
@@ -1044,6 +1062,7 @@ function tick() {
 function onCamDart(c, ev) {
   if ((aiOn() ? ai.turn : turn).length >= 3) return;
   const obs = { cam: c.id, x: ev.x, y: ev.y, ax: ev.ax, ay: ev.ay, conf: ev.conf };
+  if (ev.snap) Object.defineProperty(obs, 'snap', { value: { ...ev.snap, px: ev.px, cal: c.calPts }, enumerable: false }); // not stored in the model
   if (group && Date.now() - group.t < 900 && !group.obs.some((o) => o.cam === c.id)) { group.obs.push(obs); return; }
   group = { t: Date.now(), obs: [obs] };
   const g = group;
@@ -1062,7 +1081,7 @@ function camDart(g) {
   return d;
 }
 function finalizeGroup(g) {
-  if (aiOn()) { if (ai.turn.length < 3) { const d = camDart(g); if (d) { ai.turn.push(d); renderAi(); } } return; }
+  if (aiOn()) { if (ai.turn.length < 3 && !ai.check) { const d = camDart(g); if (d) { ai.turn.push(d); if (ai.turn.length === 3) aiCheck(); renderAi(); } } return; }
   if (turn.length >= 3 || !match || st.over || isBotTurn()) return;
   const d = camDart(g);
   if (!d) return;
@@ -1109,7 +1128,7 @@ $('autoAdd').onclick = async () => {
 // MODEL SCREEN
 // =====================================================================
 // ----- KI-Training: throw, the app shows what it saw, the player fixes mistakes, the model learns -----
-const ai = { on: false, turn: [], sel: -1, mod: 1, n: 0, ok: 0 };
+const ai = { on: false, turn: [], sel: -1, mod: 1, n: 0, ok: 0, diag: [] };
 function aiOn() { return ai.on && screen === 'model' && $('modal').classList.contains('hidden'); }
 $('aiBoard').innerHTML = boardSVG();
 $('aiStart').onclick = () => {
@@ -1117,17 +1136,25 @@ $('aiStart').onclick = () => {
     toast(Object.values(cams).some((c) => c.stream) ? 'Kamera erst kalibrieren' : 'Erst unter „Kameras“ eine Kamera starten');
     show('cams'); return;
   }
-  ai.on = true; ai.turn = []; ai.sel = -1; resetCams(); ensureDetecting(); renderAiCams(); renderAi();
+  ai.on = true; ai.turn = []; ai.sel = -1; ai.check = false; for (const c of Object.values(cams)) c.det.keepSnaps = true; resetCams(); ensureDetecting(); renderAiCams(); renderAi();
 };
-$('aiStop').onclick = () => { if (ai.turn.length) aiCommit(); ai.on = false; renderAi(); };
-$('aiSave').onclick = () => { if (ai.turn.length) { aiCommit(); toast('Runde gespeichert – Darts ziehen'); } };
+$('aiStop').onclick = () => { for (const c of Object.values(cams)) c.det.keepSnaps = false; ai.on = false; ai.turn = []; ai.check = false; ai.sel = -1; renderAi(); };
+$('aiSave').onclick = () => {
+  if (!ai.check) { if (ai.turn.length) { aiCheck(); renderAi(); } else toast('Erst Pfeile werfen'); return; }
+  const open = ai.turn.findIndex((d) => !aiDone(d));
+  if (open >= 0) { ai.sel = open; renderAi(); toast('Bitte erst alle Pfeile prüfen'); return; }
+  aiCommit(); toast('Runde gespeichert – Pfeile ziehen und weiterwerfen');
+};
+// round finished throwing: stop detecting, check dart by dart
+function aiCheck() { ai.check = true; ai.sel = ai.turn.findIndex((d) => !aiDone(d)); }
+const aiDone = (d) => d.phantom || !!d.truthT;
 function aiTruth(d) { return d.phantom ? null : d.truthT || d.throw; }
 function renderAi() {
   const act = activeCams().length;
   $('aiBody').classList.toggle('hidden', !ai.on);
   $('aiStart').classList.toggle('hidden', ai.on);
   $('aiHint').textContent = ai.on
-    ? 'Wirf bis zu 3 Darts. Stimmt alles, einfach die Darts ziehen: die Runde wird gespeichert. Ist ein Dart falsch, tippe ihn an und wähle den richtigen Wert.'
+    ? (ai.check ? 'Prüfe jeden Pfeil: „✓ Stimmt“ oder den richtigen Wert tippen. Dann „Bestätigen“ und Pfeile ziehen.' : 'Wirf 3 Pfeile. Danach tippst du ein, was es wirklich war.')
     : act ? `${act} Kamera${act > 1 ? 's' : ''} bereit. Jede Runde macht die Erkennung für deinen Aufbau genauer.` : 'Starte zuerst unter „Kameras“ die Kamera. Kalibriert wird automatisch.';
   if (!ai.on) return;
   let h = '';
@@ -1139,17 +1166,19 @@ function renderAi() {
     else if (d.source === 'manual') { cls += ' fix'; body = `<b>${d.truthT ? label(d.truthT) : '?'}</b><small>nicht erkannt</small>`; }
     else if (d.truthT && label(d.truthT) !== label(d.throw)) { cls += ' fix'; body = `<s>${label(d.throw)}</s><b>${label(d.truthT)}</b><small>korrigiert</small>`; }
     else if (d.alts && !d.truthT) { cls += ' alt'; body = `<b>${label(d.throw)}?</b><small>oder ${label(d.alts[1])}</small>`; }
-    else { cls += d.truthT ? ' ok' : ''; body = `<b>${label(d.throw)}</b><small>${d.truthT ? 'bestätigt' : 'erkannt'}</small>`; }
+    else { cls += d.truthT ? ' ok' : ''; body = `<b>${label(d.throw)}</b><small>${d.truthT ? '✓ stimmt' : ai.check ? 'prüfen' : 'erkannt'}</small>`; }
     h += `<button class="aislot ${cls}${sel}" data-i="${i}"><span>${body}</span></button>`;
   }
   $('aiSlots').innerHTML = h;
-  $('aiTip').textContent = ai.sel >= 0 ? 'Wähle den richtigen Wert oder tippe genau auf die Stelle im Board.' : ai.turn.length ? 'Falsch erkannt? Dart antippen.' : 'Warte auf den ersten Dart …';
+  $('aiTip').textContent = ai.sel >= 0 ? `Pfeil ${ai.sel + 1}: Was war es wirklich? (Du kannst auch genau auf die Stelle im Board tippen.)` : ai.check ? 'Alle Pfeile geprüft. Tippe auf „Bestätigen“.' : ai.turn.length ? `${ai.turn.length} von 3 Pfeilen erkannt … (Pfeil nicht erkannt? Leeres Feld antippen.)` : 'Warte auf den ersten Pfeil …';
+  $('aiSave').textContent = ai.check ? '✓ Bestätigen & nächste Runde' : 'Fertig geworfen';
   // keypad for the selected dart
   const d = ai.turn[ai.sel];
   $('aiKeys').classList.toggle('hidden', ai.sel < 0);
   if (ai.sel >= 0) {
     let k = '';
-    if (d?.alts) k += d.alts.map((t) => `<button class="altb" data-t="${label(t)}">Es war ${label(t)}</button>`).join('');
+    if (d?.obs) k += `<button class="altb ok" data-t="${label(d.throw)}">✓ Stimmt: ${label(d.throw)}</button>`;
+    if (d?.alts) k += `<button class="altb" data-t="${label(d.alts[1])}">Es war ${label(d.alts[1])}</button>`;
     k += `<button class="m ${ai.mod === 2 ? 'on' : ''}" data-m="2">Double</button><button class="m ${ai.mod === 3 ? 'on' : ''}" data-m="3">Triple</button><button data-t="25">25</button>`;
     for (let n = 1; n <= 20; n++) k += `<button data-n="${n}">${n}</button>`;
     k += `<button class="w" data-t="Bull">Bull</button><button data-t="Miss">Miss</button>`;
@@ -1173,12 +1202,13 @@ $('aiSlots').onclick = (e) => {
   const i = +b.dataset.i;
   if (i > ai.turn.length) return;
   if (i === ai.turn.length) { if (ai.turn.length >= 3) return; ai.turn.push({ source: 'manual', truthT: null }); }
-  ai.sel = ai.sel === i && ai.turn[i].truthT !== null ? -1 : i; ai.mod = 1; renderAi();
+  ai.sel = i; ai.mod = 1; renderAi();
 };
 function aiSet(t, pos) {
   const d = ai.turn[ai.sel]; if (!d) return;
   d.truthT = t; d.truthPos = pos || null; d.phantom = false;
-  ai.sel = -1; ai.mod = 1; renderAi();
+  ai.mod = 1; ai.sel = ai.check || ai.turn.length === 3 ? ai.turn.findIndex((x) => !aiDone(x)) : -1;
+  renderAi();
 }
 $('aiKeys').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -1186,7 +1216,7 @@ $('aiKeys').onclick = (e) => {
   if (b.dataset.n) return aiSet({ m: ai.mod, n: +b.dataset.n });
   if (b.dataset.t) return aiSet(parseLabel(b.dataset.t));
   const d = ai.turn[ai.sel];
-  if (b.dataset.x === 'phantom' && d) { d.phantom = true; d.truthT = null; ai.sel = -1; renderAi(); }
+  if (b.dataset.x === 'phantom' && d) { d.phantom = true; d.truthT = null; ai.sel = ai.check ? ai.turn.findIndex((x) => !aiDone(x)) : -1; renderAi(); }
   if (b.dataset.x === 'del') { ai.turn.splice(ai.sel, 1); ai.sel = -1; renderAi(); }
 };
 $('aiBoard').addEventListener('pointerdown', (e) => {
@@ -1203,13 +1233,23 @@ function aiCommit() {
     ai.n++; if (right) ai.ok++;
     if (!t.m && !d.truthPos) { if (!right) learner.data.history.push({ t: Date.now(), ok: 0 }); continue; } // a miss has no position to learn from
     const pos = d.truthPos || nearestInSegment(d.pos, t);
-    learner.learn(d.obs, pos, !!d.truthT);
+    learner.learn(d.obs, pos, !right || !!d.truthPos);
   }
+  for (const d of ai.turn) for (const o of d.obs || []) if (o.snap) ai.diag.push({ cam: o.cam, detected: label(d.throw), truth: d.phantom ? 'kein Dart' : label(aiTruth(d)), truthPos: d.truthPos, raw: { x: o.x, y: o.y, ax: o.ax, ay: o.ay, conf: o.conf }, px: o.snap.px, cal: o.snap.cal, before: o.snap.before, after: o.snap.after });
+  for (const d of ai.turn) if (d.source === 'manual' && d.truthT) ai.diag.push({ missed: true, truth: label(d.truthT), frames: Object.values(cams).filter((c) => c.stream).map((c) => ({ cam: c.id, img: c.det.snapNow?.(c.video) })) });
+  if (ai.diag.length > 45) ai.diag.splice(0, ai.diag.length - 45);
+  $('aiDiag').classList.toggle('hidden', !ai.diag.length);
   for (const c of Object.values(cams)) if (c.det.dirPrior) learner.cam(c.id).dir = { ...c.det.dirPrior };
   learner.save(); syncSensitivity();
-  ai.turn = []; ai.sel = -1; renderAi(); renderModel(true);
+  ai.turn = []; ai.sel = -1; ai.check = false; resetCams(); renderAi(); renderModel(true);
 }
-function aiClear() { if (ai.turn.length && ai.sel < 0) { aiCommit(); toast('Runde gespeichert'); } }
+$('aiDiag').onclick = () => {
+  const data = JSON.stringify({ app: 'dartapp', kind: 'diagnose', date: new Date().toISOString(), ua: navigator.userAgent, model: learner.stats(), darts: ai.diag });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  a.download = `dartapp-diagnose-${new Date().toISOString().slice(0, 10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Diagnose gespeichert. Schick mir die Datei im Chat.', 4000);
+};
+function aiClear() { /* pulling darts never saves a round: only „Bestätigen“ does */ }
 function renderAiCams() {
   const list = activeCams();
   $('aiCams').innerHTML = list.map((c) => `<div class="vid"><video data-c="${c.id}" playsinline muted autoplay></video><canvas class="ov" data-c="${c.id}"></canvas><span class="label">${esc(c.name)}</span></div>`).join('');

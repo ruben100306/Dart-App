@@ -110,7 +110,11 @@ export class Detector {
     }
     return { g, W, H };
   }
-  setRef(g, video) { this.ref = g; this.fullRef = video ? this.grabFull(video) : null; }
+  setRef(g, video) { this.ref = g; this.fullRef = video ? this.grabFull(video) : null; if (this.keepSnaps && video) this.refJpg = this.snapNow(video); }
+  // colour JPEG of the current frame (training diagnostics only)
+  snapNow(video) {
+    try { const c = (this.sc ||= document.createElement('canvas')), s = Math.min(1, 1280 / video.videoWidth); c.width = Math.round(video.videoWidth * s); c.height = Math.round(video.videoHeight * s); c.getContext('2d').drawImage(video, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.82); } catch { return null; }
+  }
   // Look at the tip region in full resolution and move the tip to the furthest changed pixel along the dart axis.
   refineTip(hit, video) {
     const fr = this.fullRef; if (!fr) return hit;
@@ -165,12 +169,13 @@ export class Detector {
     if (cf > 0.12) { this.setRef(g, video); return { type: 'clear' }; }
     let hit = this.findDart(g, W, H, T);
     if (hit) hit = this.refineTip(hit, video);
+    const snap = this.keepSnaps && hit ? { before: this.refJpg, after: this.snapNow(video) } : null;
     this.setRef(g, video); // absorb dart into reference
     if (!hit) return { type: 'noise' };
     const b = apply(this.cal.H, { x: hit.x / W, y: hit.y / H });
     // board-space vector for one pixel step further along the dart axis towards the tip
     const b2 = apply(this.cal.H, { x: (hit.x + hit.dx) / W, y: (hit.y + hit.dy) / H });
-    return { type: 'dart', x: b.x, y: b.y, ax: b2.x - b.x, ay: b2.y - b.y, conf: hit.conf, px: hit };
+    return { type: 'dart', x: b.x, y: b.y, ax: b2.x - b.x, ay: b2.y - b.y, conf: hit.conf, px: { x: hit.x / W, y: hit.y / H, dx: hit.dx, dy: hit.dy, size: hit.size, elong: hit.elong }, snap };
   }
   findDart(g, W, H, T) {
     const ref = this.ref, m = this.mask, on = new Uint8Array(W * H);
@@ -646,7 +651,10 @@ export function refineCalibration(src, points, opts = {}) {
       }
       P = P.map((p) => ({ x: p.x + best.dx, y: p.y + best.dy }));
     }
+    // never accept a level that makes the fit worse (protects against the model shrinking away)
+    const before = P, e0 = evalLevel(L, P);
     P = gaussNewton(L, P, opts.iters || 10, br);
+    if (!(evalLevel(L, P) <= e0 * 1.02)) P = before;
   }
   const q = finalScore(L, P);
   if (q.inside < 0.6) return { error: 'Board nicht vollständig im Bild', score: 0 };
@@ -655,50 +663,110 @@ export function refineCalibration(src, points, opts = {}) {
 }
 // Find the board from scratch: rough ellipse detection, rotation from the board model, then the fine fit.
 // The colour pattern repeats every 36°, so of the matching rotations the one with 20 nearest "up" wins.
-export function findBoard(src) {
-  const a = autoCalibrate(src, { raw: true });
-  if (a.error) return a;
-  const fm = featureMaps(src, 640);
-  if (!fm) return { error: 'Kein Bild' };
+// From a rough board guess (ptsFor(phi) → 4 normalised points for board rotation phi) to an exact fit:
+// search stretch and rotation phase with the coarse board model, then refine the best starts.
+// up: image direction where the 20 should be (default: up).
+function fitFromRough(src, fm, ptsFor, up = { x: 0, y: -1 }, maxTries = 5) {
   const toPx = (pts) => pts.map((p) => ({ x: p.x * fm.W, y: p.y * fm.H }));
-  const L = makeLevel(fm, 6, 6, pxmmOf(toPx(a.ptsFor(0))));
-  evalLevel(L, toPx(a.ptsFor(0))); setScales(L);
-  // the rough ellipse can be too big or small (logos, perspective): search a stretch in x and y,
-  // then the rotation phase, using the board model at a coarse blur
+  const L = makeLevel(fm, 6, 6, pxmmOf(toPx(ptsFor(0))));
+  evalLevel(L, toPx(ptsFor(0))); setScales(L);
   let sxy = [1, 1];
   const stretched = (pts) => { const P = toPx(pts), cx = (P[0].x + P[2].x) / 2, cy = (P[1].y + P[3].y) / 2; return P.map((p) => ({ x: cx + (p.x - cx) * sxy[0], y: cy + (p.y - cy) * sxy[1] })); };
-  const phaseErr = () => { const e = []; for (let k = 0; k < 360; k += 2) e.push(evalLevel(L, stretched(a.ptsFor((k * Math.PI) / 180)))); return e; };
-  // coarse search over stretch (x, y) and rotation phase; keep several good starts
   const starts = [];
-  for (let sx = 0.8; sx <= 1.17; sx += 0.09) for (let sy = 0.8; sy <= 1.17; sy += 0.09) {
+  for (let sx = 0.76; sx <= 1.31; sx += 0.09) for (let sy = 0.76; sy <= 1.31; sy += 0.09) {
     sxy = [sx, sy];
     const ph = new Array(18).fill(0);
-    for (let k = 0; k < 360; k += 4) { const v = evalLevel(L, stretched(a.ptsFor((k * Math.PI) / 180))); ph[(k % 36) / 2] += Math.min(v, 3); }
+    for (let k = 0; k < 360; k += 4) { const v = evalLevel(L, stretched(ptsFor((k * Math.PI) / 180))); ph[(k % 36) / 2] += Math.min(v, 3); }
     for (let k = 0; k < 36; k += 4) starts.push({ sx, sy, k, t: ph[k / 2] });
   }
   starts.sort((p, q) => p.t - q.t);
   const tryStart = (st) => {
     sxy = [st.sx, st.sy];
-    // of the 10 rotations with this phase, take the one that puts 20 nearest to image-up
+    // the colour pattern repeats every 36°: of the 10 matching rotations take the one with 20 nearest "up"
     let best = null;
     for (let j = 0; j < 10; j++) {
-      const P = stretched(a.ptsFor(((st.k + 36 * j) * Math.PI) / 180)), cx = (P[0].x + P[2].x) / 2, cy = (P[0].y + P[2].y) / 2;
-      const up = (cy - P[0].y) / (Math.hypot(P[0].x - cx, P[0].y - cy) || 1);
-      if (!best || up > best.up) best = { up, P };
+      const P = stretched(ptsFor(((st.k + 36 * j) * Math.PI) / 180)), cx = (P[0].x + P[2].x) / 2, cy = (P[0].y + P[2].y) / 2;
+      const d = Math.hypot(P[0].x - cx, P[0].y - cy) || 1, u = ((P[0].x - cx) * up.x + (P[0].y - cy) * up.y) / d;
+      if (!best || u > best.u) best = { u, P };
     }
-    return refineCalibration(src, best.P.map((p) => ({ x: p.x / fm.W, y: p.y / fm.H })), { fm, dense: true, levels: [14, 8, 4, 2, 1] });
+    // perspective: one side of the board looks bigger than the other. Try uneven scalings (keystone).
+    const P = best.P, cx = (P[1].x + P[3].x) / 2, cy = (P[0].y + P[2].y) / 2;
+    const key = (kx, ky) => P.map((p, i) => { const f = i === 0 ? 1 - ky : i === 2 ? 1 + ky : i === 1 ? 1 + kx : 1 - kx; return { x: cx + (p.x - cx) * f, y: cy + (p.y - cy) * f }; });
+    let kb = { e: evalLevel(L, P), P };
+    for (let kx = -0.2; kx <= 0.201; kx += 0.1) for (let ky = -0.2; ky <= 0.201; ky += 0.1) {
+      if (!kx && !ky) continue;
+      const Q = key(kx, ky), e = evalLevel(L, Q);
+      if (e < kb.e) kb = { e, P: Q };
+    }
+    return refineCalibration(src, kb.P.map((p) => ({ x: p.x / fm.W, y: p.y / fm.H })), { fm, dense: true, levels: [14, 8, 4, 2, 1] });
   };
   let r = null;
   const tried = [];
   for (const st of starts) {
-    if (tried.length >= 5) break;
+    if (tried.length >= maxTries) break;
     if (tried.some((t) => Math.abs(t.sx - st.sx) < 0.1 && Math.abs(t.sy - st.sy) < 0.1 && Math.abs(t.k - st.k) < 6)) continue;
     tried.push(st);
     const t = tryStart(st);
     if (!r || (!t.error && (r.error || t.score > r.score))) r = t;
     if (!r.error && r.score > 0.7) break;
   }
-  if (r.error) return r;
-  if (r.score < 0.6) return { error: 'Board nicht sicher erkannt. Licht verbessern oder Punkte von Hand setzen.', score: r.score, points: r.points };
+  return r;
+}
+const circlePts = (fm, cx, cy, rad) => (phi) => [0, 90, 180, 270].map((a) => { const t = (a * Math.PI) / 180 + phi; return { x: (cx + rad * Math.sin(t)) / fm.W, y: (cy - rad * Math.cos(t)) / fm.H }; });
+// Search the whole picture for the board by its coloured rings only (no wires, no ellipse needed):
+// double ring, treble ring and bull are strongly coloured, the singles between them are not.
+function roughByRings(fm) {
+  const { W, H } = fm, a = new Float32Array(W * H);
+  for (let i = 0; i < a.length; i++) a[i] = Math.abs(fm.f1[i]);
+  const g = boxBlurF(boxBlurF(a, W, H, 3), W, H, 3);
+  const ring = [11, 103, 166], gap = [60, 135, 192], cands = [];
+  for (let rad = Math.round(H * 0.14); rad <= Math.round(H * 0.62); rad = Math.round(rad * 1.15)) {
+    const step = Math.max(6, Math.round(rad * 0.12)), mm = rad / 170;
+    for (let cy = Math.round(rad * 0.5); cy < H - rad * 0.5; cy += step) for (let cx = Math.round(rad * 0.5); cx < W - rad * 0.5; cx += step) {
+      let on = 0, off = 0, n1 = 0, n2 = 0;
+      for (let k = 0; k < 24; k++) {
+        const t = (k * Math.PI) / 12, sn = Math.sin(t), cs = Math.cos(t);
+        for (const r of ring) { const v = bil(g, W, H, cx + r * mm * sn, cy - r * mm * cs); if (!Number.isNaN(v)) { on += v; n1++; } }
+        for (const r of gap) { const v = bil(g, W, H, cx + r * mm * sn, cy - r * mm * cs); if (!Number.isNaN(v)) { off += v; n2++; } }
+      }
+      if (n1 < 50 || n2 < 50) continue;
+      cands.push({ cx, cy, rad, s: on / n1 - off / n2 });
+    }
+  }
+  cands.sort((p, q) => q.s - p.s);
+  const out = [];
+  for (const c of cands) {
+    if (out.length >= 4) break;
+    if (out.some((o) => Math.hypot(o.cx - c.cx, o.cy - c.cy) < o.rad * 0.3 && Math.abs(Math.log(o.rad / c.rad)) < 0.25)) continue;
+    out.push(c);
+  }
+  return out;
+}
+// Find the board from scratch: 1) ellipse of the coloured rings, 2) if that fails, a search of the whole
+// picture for the ring pattern; each followed by the exact model fit.
+export function findBoard(src) {
+  const fm = featureMaps(src, 640);
+  if (!fm) return { error: 'Kein Bild' };
+  let best = null;
+  const take = (r) => { if (r && !r.error && (!best || r.score > best.score)) best = r; };
+  const a = autoCalibrate(src, { raw: true });
+  if (!a.error) take(fitFromRough(src, fm, a.ptsFor));
+  if (!best || best.score < 0.6) for (const c of roughByRings(fm).slice(0, 2)) { take(fitFromRough(src, fm, circlePts(fm, c.cx, c.cy, c.rad), undefined, 2)); if (best && best.score > 0.7) break; }
+  if (!best) return { error: 'Scheibe nicht gefunden. Tippe auf „2 Punkte antippen“.' };
+  if (best.score < 0.6) return { error: 'Scheibe nicht sicher erkannt. Tippe auf „2 Punkte antippen“.', score: best.score, points: best.points };
+  return { ...best, quality: best.score };
+}
+// Two taps: board centre (bull) and the double 20 (normalised coords). Enough for the model fit to do the rest.
+export function fitFromTaps(src, centre, d20) {
+  const fm = featureMaps(src, 640);
+  if (!fm) return { error: 'Kein Bild' };
+  const cx = centre.x * fm.W, cy = centre.y * fm.H, dx = d20.x * fm.W - cx, dy = d20.y * fm.H - cy, rad = Math.hypot(dx, dy);
+  if (rad < 15) return { error: 'Punkte zu nah beieinander' };
+  const rot = Math.atan2(dx, -dy); // angle of the 20 from image-up
+  const base = circlePts(fm, cx, cy, rad);
+  const r = fitFromRough(src, fm, (phi) => base(phi + rot), { x: dx / rad, y: dy / rad }, 6);
+  if (!r || r.error) return r || { error: 'Scheibe nicht erkannt' };
+  if (r.score < 0.5) return { error: 'Passt noch nicht genau. Punkte prüfen oder 4 Punkte setzen.', score: r.score, points: r.points };
   return { ...r, quality: r.score };
 }
+export const _test = { roughByRings, fitFromRough, circlePts, featureMaps };

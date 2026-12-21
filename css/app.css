@@ -543,3 +543,4 @@ body.tvremote .tvexit{display:none}
 .aistats b{display:block;font:800 28px var(--num)}
 .aistats span{font-size:12px;color:var(--mute)}
 @media (max-width:820px){.aibody{grid-template-columns:1fr}.aiside{order:-1}.aiboard svg{max-height:40vh}}
+.aikeys .altb.ok{background:#173a26;border-color:var(--green)}
