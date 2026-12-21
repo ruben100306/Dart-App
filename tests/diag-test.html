@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>Detection on real diagnostic frames</title>
+<body style="background:#222;color:#ddd;font:12px monospace"><pre id="out"></pre>
+<script type="module">
+// Replays before/after frames from a diagnostic export through the detector (new and old) and compares to the truth.
+import * as NEW from '../js/vision.js';
+import * as OLD from './real/vision_old.js';
+import { segmentAt, label } from '../js/board.js';
+const q = new URLSearchParams(location.search), file = q.get('f') || 'real/diag.json';
+const d = await (await fetch(file)).json();
+const load = (u) => new Promise((res) => { const i = new Image(); i.onload = () => { Object.defineProperty(i, 'videoWidth', { value: i.naturalWidth }); Object.defineProperty(i, 'videoHeight', { value: i.naturalHeight }); res(i); }; i.src = u; });
+const out = [];
+async function run(V, x) {
+  const det = new V.Detector(); det.setCalibration(V.calibrationMatrices(x.cal));
+  const a = await load(x.before), b = await load(x.after);
+  let ev = null;
+  for (let k = 0; k < 3; k++) det.process(a);
+  for (let k = 0; k < 4 && !ev; k++) { const e = det.process(b); if (e && e.type !== 'motion') ev = e; }
+  return ev;
+}
+for (let i = 0; i < d.darts.length; i++) {
+  const x = d.darts[i]; if (x.missed) continue;
+  const n = await run(NEW, x), o = await run(OLD, x);
+  const lab = (e) => (!e ? 'none' : e.type !== 'dart' ? e.type + (e.big ? '(gross)' : '') : label(segmentAt(e.x, e.y)));
+  out.push({ i, cam: x.cam, truth: x.truth, old: lab(o), neu: lab(n), tip: n && n.px ? [n.px.x, n.px.y] : null, otip: o && o.px ? [o.px.x / (o.px.x > 1 ? 480 : 1), o.px.y / (o.px.y > 1 ? 270 : 1)] : null, pos: n && n.type === 'dart' ? [Math.round(n.x), Math.round(n.y)] : null });
+  document.getElementById('out').textContent += JSON.stringify(out.at(-1)) + '\n';
+}
+window.RESULTS = out; window.DONE = true;
+</script>
