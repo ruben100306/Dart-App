@@ -11,7 +11,7 @@ const MAX = 800;
 
 export class Learner {
   constructor() {
-    this.data = { cams: {}, history: [], version: 1 };
+    this.data = { cams: {}, history: [], version: 2 };
     this.load();
   }
   cam(id) {
@@ -19,9 +19,18 @@ export class Learner {
     c.ext ??= 0; // learned hidden-tip length in camera pixels (the thin steel point is often invisible)
     return c;
   }
-  load() { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.cams) this.data = d; } catch {} }
+  load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(KEY));
+      if (d && d.cams) {
+        // v2: the tip is now found differently; corrections learned for the old detector would only distort it
+        if ((d.version || 1) < 2) { for (const c of Object.values(d.cams)) { c.samples = []; c.ext = 0; c.err2 = 400; c.n = 0; delete c.dir; } d.version = 2; }
+        this.data = d;
+      }
+    } catch {}
+  }
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.data)); } catch {} }
-  reset() { this.data = { cams: {}, history: [], version: 1 }; this.save(); }
+  reset() { this.data = { cams: {}, history: [], version: 2 }; this.save(); }
   export() { return JSON.stringify(this.data); }
   import(json) { const d = JSON.parse(json); if (!d.cams) throw new Error('Keine Modelldatei'); this.data = d; this.save(); }
 

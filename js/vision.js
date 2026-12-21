@@ -94,6 +94,69 @@ export class Detector {
     this.mask = m; this.maskCount = n || 1;
   }
   resetReference() { this.ref = null; this.state = 'idle'; }
+  // share of changed pixels that match the empty board (≈1 when darts were removed, ≈0 for a new dart)
+  removed(g, T) {
+    const ref = this.ref, e = this.empty, m = this.mask, gain = this.gain || 1, off = this.off || 0;
+    let n = 0, back = 0;
+    for (let i = 0; i < g.length; i++) {
+      if (!m[i] || Math.abs(g[i] - gain * ref[i] - off) <= T) continue;
+      n++;
+      if (Math.abs(g[i] - e[i]) <= T) back++;
+    }
+    return n > 10 && back / n > 0.7;
+  }
+  get geo() {
+    if (!this.cal) return null;
+    const W = this.canvas.width, H = this.canvas.height;
+    if (!this._geo || this._geo.cal !== this.cal || this._geo.W !== W) this._geo = { ...camGeom(this.cal.Hi, W, H), cal: this.cal };
+    return this._geo.ok ? this._geo : null;
+  }
+  // The camera geometry (from the calibration) tells in which image direction a dart sticks out of the board
+  // at every spot. The tip is the far end of the changed pixels on the side towards the board, the flight the other end.
+  dartByGeometry(comps, on, W, H) {
+    const G = this.geo, main = comps[0];
+    const total = comps.reduce((a, c) => a + c.pts.length, 0);
+    const b0 = geoToBoard(G, main.cx, main.cy, 0), p0 = geoProj(G, b0.x, b0.y, 0), p1 = geoProj(G, b0.x, b0.y, 60);
+    let ux = p1.x - p0.x, uy = p1.y - p0.y; const L60 = Math.hypot(ux, uy) || 1; ux /= L60; uy /= L60; // tip -> flight
+    // a single dart changes about 0.3–1.5 × L60² pixels; much more = darts pulled, a hand, the light
+    if (total > 5 * L60 * L60 + 60) return { big: true };
+    // pieces of the same dart: near the main piece, on the tip side
+    const pts = [];
+    for (const c of comps) {
+      const al = (c.cx - main.cx) * ux + (c.cy - main.cy) * uy, d = Math.hypot(c.cx - main.cx, c.cy - main.cy);
+      if (c === main || (d < 3 * L60 && al < 0.3 * L60)) for (const p of c.pts) pts.push(p);
+    }
+    if (pts.length < 8) return null;
+    // dart axis from the pixels (darts do not stick out exactly straight); fall back to the geometric direction
+    let mx = 0, my = 0;
+    for (const p of pts) { mx += p % W; my += (p / W) | 0; }
+    mx /= pts.length; my /= pts.length;
+    let sxx = 0, syy = 0, sxy = 0;
+    for (const p of pts) { const dx = (p % W) - mx, dy = ((p / W) | 0) - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; }
+    const tr = sxx + syy, det = sxx * syy - sxy * sxy, l1 = tr / 2 + Math.sqrt(Math.max(0, (tr * tr) / 4 - det)), l2 = tr - l1;
+    let ax = sxy, ay = l1 - sxx;
+    if (Math.abs(ax) + Math.abs(ay) < 1e-9) { ax = 1; ay = 0; }
+    const al = Math.hypot(ax, ay); ax /= al; ay /= al;
+    const elong = Math.sqrt(l1 / Math.max(l2, 1e-6));
+    // the geometry decides which end is the tip: the end towards the board
+    if (ax * -ux + ay * -uy < 0) { ax = -ax; ay = -ay; }
+    if (elong < 1.6 || ax * -ux + ay * -uy < 0.5) { ax = -ux; ay = -uy; } // blob too round or axis implausible
+    // tip = far end on the tip side, using only pixels close to the dart line (not a second dart)
+    const proj = [], keep = [];
+    for (const p of pts) {
+      const x = (p % W) - mx, y = ((p / W) | 0) - my;
+      if (Math.abs(-x * ay + y * ax) < Math.max(3, 0.35 * L60)) { proj.push(x * ax + y * ay); keep.push(p); }
+    }
+    if (keep.length < 6) return null;
+    const sorted = [...proj].sort((a, b) => a - b), end = sorted[Math.max(0, sorted.length - 1 - Math.floor(sorted.length * 0.01))];
+    let tx = 0, ty = 0, n = 0;
+    keep.forEach((p, k) => { if (proj[k] <= end && proj[k] >= end - Math.max(1.5, 0.05 * L60)) { tx += p % W; ty += (p / W) | 0; n++; } });
+    if (!n) return null;
+    tx /= n; ty /= n;
+    const conf = Math.max(0.1, Math.min(1, (elong / 5) * 0.6 + 0.4));
+    return { x: tx, y: ty, dx: ax, dy: ay, conf, size: total, elong, geo: L60 };
+  }
+
   // full-resolution grey frame (for sub-pixel tip refinement)
   grabFull(video) {
     const vw = video.videoWidth, vh = video.videoHeight;
@@ -119,6 +182,29 @@ export class Detector {
   refineTip(hit, video) {
     const fr = this.fullRef; if (!fr) return hit;
     const cur = this.grabFull(video); if (!cur || cur.W !== fr.W) return hit;
+    if (hit.geo) { // full resolution: follow the thin steel point from the barrel down to the board
+      const s = fr.W / this.canvas.width, gain = this.gain || 1, off = this.off || 0;
+      const T = Math.max(7, this.diffThreshold * 0.45), dx = hit.dx, dy = hit.dy, L = hit.geo * s;
+      const at = (px, py) => {
+        let best = 0;
+        for (let k = -2; k <= 2; k++) {
+          const x = Math.round(px - k * dy), y = Math.round(py + k * dx);
+          if (x < 0 || y < 0 || x >= fr.W || y >= fr.H) continue;
+          const i = y * fr.W + x, v = Math.abs(cur.g[i] - gain * fr.g[i] - off);
+          if (v > best) best = v;
+        }
+        return best;
+      };
+      // first step back into the barrel a little, then walk out towards the board while the line continues
+      let x0 = hit.x * s - dx * 0.15 * L, y0 = hit.y * s - dy * 0.15 * L, last = 0;
+      const maxLen = 2.2 * L, gap = Math.max(5, 0.14 * L);
+      for (let t = 1; t < maxLen; t++) {
+        if (at(x0 + dx * t, y0 + dy * t) > T) last = t;
+        else if (t - last > gap) break;
+      }
+      if (last < 0.15 * L) return hit; // nothing beyond the barrel
+      return { ...hit, x: (x0 + dx * last) / s, y: (y0 + dy * last) / s, refined: true };
+    }
     const s = fr.W / this.canvas.width, cx = hit.x * s, cy = hit.y * s, Rw = Math.round(14 * s);
     const T = this.diffThreshold, pts = [];
     for (let y = Math.max(0, Math.round(cy - Rw)); y < Math.min(fr.H, cy + Rw); y++)
@@ -140,17 +226,19 @@ export class Detector {
     if (!g) return null;
     const W = this.canvas.width, H = this.canvas.height;
     if (!this.mask) this.buildMask();
-    if (!this.ref) { this.setRef(g, video); this.prev = g; return null; }
+    if (!this.ref) { this.setRef(g, video); this.prev = g; this.empty = g; return null; }
     const T = this.diffThreshold, m = this.mask;
-    // global brightness drift (auto exposure, clouds): measured on the board and taken out
-    let so = 0, no = 0;
-    for (let i = 0; i < g.length; i += 7) if (m[i]) { so += g[i] - this.ref[i]; no++; }
-    const off = (this.off = no ? Math.round(so / no) : 0);
+    // global light change (auto exposure, white balance, clouds): fit g ≈ gain·ref + off on the board, take it out
+    let n0 = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let i = 0; i < g.length; i += 5) if (m[i]) { const x = this.ref[i], y = g[i]; n0++; sx += x; sy += y; sxx += x * x; sxy += x * y; }
+    let gain = 1, off = 0;
+    if (n0 > 50) { const den = n0 * sxx - sx * sx; gain = den > 1e-6 ? (n0 * sxy - sx * sy) / den : 1; gain = Math.min(1.4, Math.max(0.7, gain)); off = (sy - gain * sx) / n0; }
+    this.gain = gain; this.off = off;
     let motion = 0, change = 0;
     for (let i = 0; i < g.length; i++) {
       if (!m[i]) continue;
       if (Math.abs(g[i] - this.prev[i]) > T) motion++;
-      if (Math.abs(g[i] - this.ref[i] - off) > T) change++;
+      if (Math.abs(g[i] - gain * this.ref[i] - off) > T) change++;
     }
     this.prev = g;
     const mf = motion / this.maskCount, cf = change / this.maskCount;
@@ -162,12 +250,15 @@ export class Detector {
     // scene is still
     if (this.state === 'busy') {
       // big change happened (hand / pulling darts): accept new reference
-      this.state = 'idle'; this.setRef(g, video);
+      this.state = 'idle'; this.setRef(g, video); this.empty = g;
       return { type: 'clear' };
     }
     if (cf < 0.0006) return null; // nothing new
-    if (cf > 0.12) { this.setRef(g, video); return { type: 'clear' }; }
+    if (cf > 0.12) { this.setRef(g, video); this.empty = g; return { type: 'clear' }; }
     let hit = this.findDart(g, W, H, T);
+    if (hit?.big) { this.setRef(g, video); return { type: 'clear', big: true }; }
+    // darts pulled out: where something changed, the picture now looks like the empty board again
+    if (hit && this.empty && this.empty !== this.ref && this.removed(g, T)) { this.setRef(g, video); this.empty = g; return { type: 'clear', removed: true }; }
     if (hit) hit = this.refineTip(hit, video);
     const snap = this.keepSnaps && hit ? { before: this.refJpg, after: this.snapNow(video) } : null;
     this.setRef(g, video); // absorb dart into reference
@@ -179,8 +270,8 @@ export class Detector {
   }
   findDart(g, W, H, T) {
     const ref = this.ref, m = this.mask, on = new Uint8Array(W * H);
-    const off = this.off || 0;
-    for (let i = 0; i < on.length; i++) if (m[i] && Math.abs(g[i] - ref[i] - off) > T) on[i] = 1;
+    const off = this.off || 0, gain = this.gain || 1;
+    for (let i = 0; i < on.length; i++) if (m[i] && Math.abs(g[i] - gain * ref[i] - off) > T) on[i] = 1;
     // connected components (8-neighbourhood); a dart often splits into pieces (tip, barrel, flight)
     // where it matches the board colour, so merge all sizeable pieces near the largest one.
     const lab = new Int32Array(W * H), stack = [], comps = [];
@@ -205,6 +296,7 @@ export class Detector {
     }
     if (!comps.length) return null;
     comps.sort((a, b) => b.pts.length - a.pts.length);
+    if (this.geo) return this.dartByGeometry(comps, on, W, H);
     const main = comps[0], reach = W * 0.22;
     let best = [];
     for (const c of comps) if (c === main || Math.hypot(c.cx - main.cx, c.cy - main.cy) < reach) best = best.concat(c.pts);
@@ -770,3 +862,40 @@ export function fitFromTaps(src, centre, d20) {
   return { ...r, quality: r.score };
 }
 export const _test = { roughByRings, fitFromRough, circlePts, featureMaps };
+
+// ---------- Camera geometry from the calibration ----------
+// The calibration homography (board mm -> image) contains the camera's orientation. With the focal length
+// estimated from it, we know how a line standing out of the board (the dart) looks in the picture.
+export function camGeom(Hi, W, H) {
+  const S = [W, 0, -W / 2, 0, H, -H / 2, 0, 0, 1], M = new Array(9).fill(0);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) M[r * 3 + c] += S[r * 3 + k] * Hi[k * 3 + c];
+  const h1 = [M[0], M[3], M[6]], h2 = [M[1], M[4], M[7]];
+  const fs = [];
+  const a = h1[0] * h2[0] + h1[1] * h2[1], b = h1[2] * h2[2];
+  if (Math.abs(b) > 1e-15 && -a / b > 0) fs.push(Math.sqrt(-a / b));
+  const a2 = h1[0] ** 2 + h1[1] ** 2 - h2[0] ** 2 - h2[1] ** 2, b2 = h1[2] ** 2 - h2[2] ** 2;
+  if (Math.abs(b2) > 1e-15 && -a2 / b2 > 0) fs.push(Math.sqrt(-a2 / b2));
+  let f = fs.length ? fs.reduce((x, y) => x + y, 0) / fs.length : 0.9 * Math.max(W, H);
+  f = Math.min(3 * Math.max(W, H), Math.max(0.45 * Math.max(W, H), f));
+  const k1 = [h1[0] / f, h1[1] / f, h1[2]], k2 = [h2[0] / f, h2[1] / f, h2[2]];
+  const lam = Math.hypot(...k1), l2 = Math.hypot(...k2);
+  if (!(lam > 0 && l2 > 0)) return { ok: false };
+  const r1 = k1.map((v) => v / lam), r2 = k2.map((v) => v / l2);
+  const r3 = [r1[1] * r2[2] - r1[2] * r2[1], r1[2] * r2[0] - r1[0] * r2[2], r1[0] * r2[1] - r1[1] * r2[0]];
+  let c3 = [lam * f * r3[0], lam * f * r3[1], lam * r3[2]];
+  if (c3[2] > 0) c3 = c3.map((v) => -v); // out of the board = towards the camera
+  // how well a real (pinhole) camera explains the calibration; near-affine views give no usable 3-D direction
+  const ortho = Math.abs(r1[0] * r2[0] + r1[1] * r2[1] + r1[2] * r2[2]), ratio = lam / l2;
+  const ok = fs.length > 0 && ortho < 0.15 && ratio > 0.85 && ratio < 1.18;
+  return { ok, M, c3, W, H, f, ortho, ratio, nf: fs.length };
+}
+export function geoProj(G, x, y, z) {
+  const M = G.M, c = G.c3, w = M[6] * x + M[7] * y + M[8] + z * c[2];
+  return { x: (M[0] * x + M[1] * y + M[2] + z * c[0]) / w + G.W / 2, y: (M[3] * x + M[4] * y + M[5] + z * c[1]) / w + G.H / 2 };
+}
+export function geoToBoard(G, u, v, z) {
+  const M = G.M, c = G.c3;
+  const A = [[M[0], M[1], M[2] + z * c[0]], [M[3], M[4], M[5] + z * c[1]], [M[6], M[7], M[8] + z * c[2]]];
+  const r = solve(A, [u - G.W / 2, v - G.H / 2, 1]);
+  return r ? { x: r[0] / r[2], y: r[1] / r[2] } : { x: 0, y: 0 };
+}
