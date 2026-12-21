@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Sequential replay of a diagnostic export</title>
+<body style="background:#222;color:#ddd;font:12px monospace"><pre id="out"></pre>
+<script type="module">
+// Replays each camera's frames in the order they were recorded (before → after, entry by entry), so the
+// detector keeps its state like in the app: pulled darts, hands and light changes show up between entries.
+// ?f=real/diag2.json&prime=remote:4b,remote2:3a  (frame to start from: entry + b(efore)/a(fter))
+import * as NEW from '../js/vision.js';
+import * as OLD from './real/vision_prev.js';
+import { segmentAt, label } from '../js/board.js';
+const q = new URLSearchParams(location.search), file = q.get('f') || 'real/diag2.json';
+const prime = Object.fromEntries((q.get('prime') || '').split(',').filter(Boolean).map((s) => s.split(':')));
+const d = await (await fetch(file)).json();
+const load = (u) => new Promise((res) => { const i = new Image(); i.onload = () => { Object.defineProperty(i, 'videoWidth', { value: i.naturalWidth }); Object.defineProperty(i, 'videoHeight', { value: i.naturalHeight }); res(i); }; i.src = u; });
+const lab = (e) => (!e ? '-' : e.type === 'dart' ? label(segmentAt(e.x, e.y)) : e.type + (e.removed ? '(raus)' : e.big ? '(gross)' : e.still ? '(still)' : ''));
+const out = [];
+for (const cam of [...new Set(d.darts.map((x) => x.cam))]) {
+  const items = d.darts.map((x, i) => ({ ...x, i })).filter((x) => x.cam === cam && !x.missed);
+  for (const [name, V] of [['neu', NEW], ['alt', OLD]]) {
+    let det = new V.Detector(); det.setCalibration(V.calibrationMatrices(items[0].cal));
+    const feed = async (src, n) => { const im = await load(src), evs = []; for (let k = 0; k < n; k++) { const e = det.process(im); if (e && e.type !== 'motion') evs.push(lab(e)); } return evs; };
+    const p = prime[cam];
+    if (p) { const x = d.darts[parseInt(p)]; await feed(p.endsWith('a') ? x.after : x.before, 4); }
+    for (const x of items) {
+      // iso=1: every entry on its own, starting from the empty board (no carry-over from the entry before)
+      if (q.get('iso')) { det = new V.Detector(); det.setCalibration(V.calibrationMatrices(x.cal)); if (p) { const y = d.darts[parseInt(p)]; await feed(p.endsWith('a') ? y.after : y.before, 4); } }
+      const pre = await feed(x.before, 4), post = await feed(x.after, 5);
+      let r = out.find((o) => o.i === x.i); if (!r) out.push(r = { i: x.i, cam, truth: x.truth, app: x.detected });
+      r[name] = post.join(' ') || '-'; r[name + 'Vorher'] = pre.join(' ');
+    }
+  }
+}
+out.sort((a, b) => a.i - b.i);
+document.getElementById('out').textContent = out.map((r) => JSON.stringify(r)).join('\n');
+window.RESULTS = out; window.DONE = true;
+</script>

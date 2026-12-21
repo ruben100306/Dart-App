@@ -1128,12 +1128,12 @@ function autoSetupCam(c, tries = 0) {
 }
 
 // --- detection loop ---
-let loop = null, group = null, lastCommit = 0, lastMotion = 0, wasAuto = false;
+let loop = null, groups = [], lastCommit = 0, lastMotion = 0, wasAuto = false;
 function ensureDetecting() {
   if (loop) return;
   loop = setInterval(tick, 110);
 }
-function resetCams() { for (const c of Object.values(cams)) c.det.resetReference(); group = null; }
+function resetCams() { for (const c of Object.values(cams)) c.det.resetReference(); groups = []; }
 function tick() {
   const act = activeCams();
   const onCams = screen === 'cams';
@@ -1149,7 +1149,7 @@ function tick() {
   for (const c of act) {
     const ev = c.det.process(c.video);
     // regular re-check of the calibration while the scene is calm (one camera per tick)
-    if (!ev && !tracked && !group && c.det.stable >= 6 && c.det.state === 'idle' && Date.now() - (c.lastTrack || 0) > 4000) { tracked = true; trackCam(c, 'idle'); }
+    if (!ev && !tracked && !groups.length && c.det.stable >= 6 && c.det.state === 'idle' && Date.now() - (c.lastTrack || 0) > 4000) { tracked = true; trackCam(c, 'idle'); }
     if (onCams && c.det.debug) $('camDebug').textContent = act.map((x) => `${x.name}: Bewegung ${(x.det.debug?.motion * 100 || 0).toFixed(2)}% · Änderung ${(x.det.debug?.change * 100 || 0).toFixed(2)}%`).join('  |  ');
     if (!ev) continue;
     if (ev.type === 'dart') {
@@ -1159,6 +1159,7 @@ function tick() {
       // a big change is either darts pulled or the camera moved: ask the board model
       const tr = trackCam(c, 'clear');
       if (tr.moved) { if (!tr.found) toast(`${c.name} wurde verschoben – Kalibrierung automatisch angepasst`); continue; }
+      if (ev.still) continue; // a hand came and went, the darts are still in the board
       if (onCams) { c.hits = []; continue; }
       if (trainOn) { aiClear(); continue; }
       onCamClear();
@@ -1166,23 +1167,39 @@ function tick() {
   }
 }
 function onCamDart(c, ev) {
-  if ((aiOn() ? ai.turn : turn).length >= 3) return;
   const obs = { cam: c.id, x: ev.x, y: ev.y, ax: ev.ax, ay: ev.ay, conf: ev.conf };
   if (ev.snap) Object.defineProperty(obs, 'snap', { value: { ...ev.snap, px: ev.px, cal: c.calPts }, enumerable: false }); // not stored in the model
-  if (group && Date.now() - group.t < 900 && !group.obs.some((o) => o.cam === c.id)) { group.obs.push(obs); return; }
-  group = { t: Date.now(), obs: [obs] };
-  const g = group;
+  const now = Date.now(), list = aiOn() ? ai.turn : turn;
+  // Another camera's view of a dart we already have is matched by position, not by time, so a camera
+  // that reports a little later can never swap the order of the darts.
+  const near = (o) => Math.hypot(o.x - obs.x, o.y - obs.y);
+  let best = null, bd = 50;
+  for (const g of groups) if (!g.obs.some((o) => o.cam === c.id) && near(g.obs[0]) < bd) { bd = near(g.obs[0]); best = g; }
+  if (best) { best.obs.push(obs); return; }
+  // ... or to a dart that was already counted a moment ago (its position gets more exact)
+  const late = list.filter((d) => d.source === 'cam' && d.obs && now - (d.t || 0) < 4000 && !d.obs.some((o) => o.cam === c.id) && near(d.obs[0]) < 50)
+    .sort((a, b) => near(a.obs[0]) - near(b.obs[0]))[0];
+  if (late) {
+    late.obs.push(obs);
+    if (!late.corrected && !(aiOn() && ai.check)) { const u = camDart({ obs: late.obs }); if (u) { late.throw = u.throw; late.pos = u.pos; late.alts = u.alts; } }
+    aiOn() ? renderAi() : render();
+    return;
+  }
+  if (list.length + groups.length >= 3) return;
+  // a new dart: its place in the visit is fixed now, when the first camera sees it
+  const g = { t: now, obs: [obs] };
+  groups.push(g);
   setTimeout(() => {
-    if (group !== g) { finalizeGroup(g); return; }
-    group = null; finalizeGroup(g);
-  }, activeCams().length > 1 ? 900 : 50);
+    // keep the order: count every older open dart first
+    while (groups.length) { const x = groups.shift(); finalizeGroup(x); if (x === g) break; }
+  }, activeCams().length > 1 ? 1200 : 50);
 }
 // a detected dart: fused position, plus the alternatives when it sits right on a wire
 function camDart(g) {
   const f = learner.fuse(g.obs);
   if (!f) return null;
   const odds = segmentOdds(f.x, f.y, f.sigma || 2.5);
-  const d = { throw: odds[0].t, pos: { x: f.x, y: f.y }, obs: g.obs, source: 'cam' };
+  const d = { throw: odds[0].t, pos: { x: f.x, y: f.y }, obs: g.obs, source: 'cam', t: Date.now() };
   if (odds[0].p < 0.7 && odds[1]) d.alts = [odds[0].t, odds[1].t];
   return d;
 }

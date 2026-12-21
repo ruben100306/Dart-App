@@ -59,16 +59,16 @@ export class Detector {
     this.state = 'idle'; this.stable = 0; this.cal = null;
     this.lastBlob = null; this.debug = null;
   }
-  setCalibration(cal) { this.cal = cal; this.mask = null; this.ref = null; }
+  setCalibration(cal) { this.cal = cal; this.mask = null; this.ref = null; this.forgetBoard(); }
   // tracking update: keep the reference image unless the picture really moved
-  updateCalibration(cal, resetRef) { this.cal = cal; this.mask = null; if (resetRef) { this.ref = null; this.state = 'idle'; } }
+  updateCalibration(cal, resetRef) { this.cal = cal; this.mask = null; if (resetRef) { this.ref = null; this.state = 'idle'; this.forgetBoard(); } }
   get diffThreshold() { return Math.round(38 - this.sensitivity * 24); } // 14..38 grey levels
   grab(video) {
     const vw = video.videoWidth, vh = video.videoHeight;
     if (!vw) return null;
     const H = Math.round((this.W * vh) / vw);
     if (this.canvas.width !== this.W || this.canvas.height !== H) {
-      this.canvas.width = this.W; this.canvas.height = H; this.mask = null; this.ref = null;
+      this.canvas.width = this.W; this.canvas.height = H; this.mask = null; this.ref = null; this.forgetBoard();
     }
     this.ctx.drawImage(video, 0, 0, this.W, H);
     const d = this.ctx.getImageData(0, 0, this.W, H).data, g = new Uint8Array(this.W * H);
@@ -84,26 +84,80 @@ export class Detector {
   }
   buildMask() {
     const W = this.canvas.width, H = this.canvas.height, m = new Uint8Array(W * H);
-    let n = 0;
+    let n = 0, no = 0;
     if (this.cal) {
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         const b = apply(this.cal.H, { x: x / W, y: y / H });
-        if (Math.hypot(b.x, b.y) < R.doubleOut + 25) { m[y * W + x] = 1; n++; }
+        const r = Math.hypot(b.x, b.y);
+        if (r < R.doubleOut + 25) { m[y * W + x] = 1; n++; }
+        else if (r < R.doubleOut + 110) { m[y * W + x] = 2; no++; } // surround: a hand or arm shows up here first
       }
     }
-    this.mask = m; this.maskCount = n || 1;
+    this.mask = m; this.maskCount = n || 1; this.outerCount = no || 1;
   }
+  // new reference, but keep what the empty board looks like (the darts may still be in the board)
   resetReference() { this.ref = null; this.state = 'idle'; }
-  // share of changed pixels that match the empty board (≈1 when darts were removed, ≈0 for a new dart)
-  removed(g, T) {
-    const ref = this.ref, e = this.empty, m = this.mask, gain = this.gain || 1, off = this.off || 0;
+  // the picture changed completely (other camera position, other size): the empty board is unknown again
+  forgetBoard() { this.empty = null; this.dartMask = null; }
+  // the board is empty now: remember it as the empty board
+  setEmpty(g) { this.empty = g.slice(); this.dartMask = null; }
+  // fit a ≈ gain·b + off on board pixels that did not change (skip = pixels to leave out)
+  fitLight(a, b, skip) {
+    const m = this.mask; let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let i = 0; i < a.length; i += 3) if (m[i] === 1 && !(skip && skip(i))) { const x = b[i], y = a[i]; n++; sx += x; sy += y; sxx += x * x; sxy += x * y; }
+    if (n < 50) return { gain: 1, off: 0 };
+    const den = n * sxx - sx * sx;
+    let gain = den > 1e-6 ? (n * sxy - sx * sy) / den : 1; gain = Math.min(1.5, Math.max(0.6, gain));
+    return { gain, off: (sy - gain * sx) / n };
+  }
+  // remember where darts sit (slightly widened), and keep the empty board up to date everywhere else
+  addDart(pix, g) {
+    if (!pix.length && !this.dartMask) return; // no darts known: leave the empty board as it is
+    const W = this.canvas.width, H = this.canvas.height, dm = (this.dartMask ||= new Uint8Array(W * H));
+    for (const p of pix) {
+      const x = p % W, y = (p / W) | 0;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < W && yy < H) dm[yy * W + xx] = 1; }
+    }
+    if (this.empty) for (let i = 0; i < g.length; i++) if (!dm[i]) this.empty[i] = g[i];
+  }
+  // do the darts we know of look like the empty board again? (share of the dart area)
+  dartsGone(g, T) {
+    const dm = this.dartMask, e = this.empty;
+    if (!e) return true;
+    if (!dm) { // no darts known: is the whole board like the empty one? (darts may have come in unseen)
+      const L = this.fitLight(g, e);
+      let n = 0, diff = 0;
+      for (let i = 0; i < g.length; i++) if (this.mask[i] === 1) { n++; if (Math.abs(g[i] - L.gain * e[i] - L.off) > T) diff++; }
+      return diff / Math.max(1, n) < 0.006;
+    }
+    // look only at the pixels where the darts really showed (they differed from the empty board until now)
+    const ref = this.ref, L = this.fitLight(g, e, (i) => dm[i]), Lr = this.fitLight(ref, e, (i) => dm[i]);
     let n = 0, back = 0;
     for (let i = 0; i < g.length; i++) {
-      if (!m[i] || Math.abs(g[i] - gain * ref[i] - off) <= T) continue;
-      n++;
-      if (Math.abs(g[i] - e[i]) <= T) back++;
+      if (!dm[i] || this.mask[i] !== 1 || Math.abs(ref[i] - Lr.gain * e[i] - Lr.off) <= T) continue;
+      n++; if (Math.abs(g[i] - L.gain * e[i] - L.off) <= T) back++;
     }
-    return n > 10 && back / n > 0.7;
+    return n < 10 || back / n > 0.6;
+  }
+  // share of changed pixels that match the empty board (≈1 when darts were removed, ≈0 for a new dart)
+  removed(g, T) {
+    const ref = this.ref, e = this.empty, m = this.mask, gain = this.gain || 1, off = this.off || 0, dm = this.dartMask;
+    const changed = (i) => Math.abs(g[i] - gain * ref[i] - off) > T;
+    const skip = (i) => changed(i) || (dm && dm[i]);
+    const Lg = this.fitLight(g, e, skip), Lr = this.fitLight(ref, e, skip);
+    let n = 0, back = 0, inDart = 0, dNow = 0, dBefore = 0;
+    for (let i = 0; i < g.length; i++) {
+      if (m[i] !== 1 || !changed(i)) continue;
+      n++;
+      const a = Math.abs(g[i] - Lg.gain * e[i] - Lg.off);
+      if (a <= T) back++;
+      dNow += a; dBefore += Math.abs(ref[i] - Lr.gain * e[i] - Lr.off);
+      if (dm && dm[i]) inDart++;
+    }
+    if (n <= 10) return false;
+    // where it changed, the picture looks like the empty board again (absolute, or clearly closer than before),
+    // or it changed almost only where darts were
+    return back / n > 0.6 || dNow < 0.45 * dBefore || (dm && inDart / n > 0.85);
   }
   get geo() {
     if (!this.cal) return null;
@@ -120,11 +174,14 @@ export class Detector {
     let ux = p1.x - p0.x, uy = p1.y - p0.y; const L60 = Math.hypot(ux, uy) || 1; ux /= L60; uy /= L60; // tip -> flight
     // a single dart changes about 0.3–1.5 × L60² pixels; much more = darts pulled, a hand, the light
     if (total > 5 * L60 * L60 + 60) return { big: true };
+    if (total < 16) return null; // a few pixels: sensor noise or a flight edge, not a dart
     // pieces of the same dart: near the main piece, on the tip side
-    const pts = [];
+    const pts = [], used = new Set();
     for (const c of comps) {
       const al = (c.cx - main.cx) * ux + (c.cy - main.cy) * uy, d = Math.hypot(c.cx - main.cx, c.cy - main.cy);
-      if (c === main || (d < 3 * L60 && al < 0.3 * L60)) for (const p of c.pts) pts.push(p);
+      // pieces of the same dart lie on its line (towards the board); a piece off to the side is another dart
+      const perp = Math.abs(-(c.cx - main.cx) * uy + (c.cy - main.cy) * ux);
+      if (c === main || (d < 3 * L60 && al < 0.3 * L60 && perp < Math.max(6, 0.45 * L60))) { used.add(c); for (const p of c.pts) pts.push(p); }
     }
     if (pts.length < 8) return null;
     // dart axis from the pixels (darts do not stick out exactly straight); fall back to the geometric direction
@@ -154,7 +211,7 @@ export class Detector {
     if (!n) return null;
     tx /= n; ty /= n;
     const conf = Math.max(0.1, Math.min(1, (elong / 5) * 0.6 + 0.4));
-    return { x: tx, y: ty, dx: ax, dy: ay, conf, size: total, elong, geo: L60 };
+    return { x: tx, y: ty, dx: ax, dy: ay, conf, size: total, elong, geo: L60, pix: pts, used };
   }
 
   // full-resolution grey frame (for sub-pixel tip refinement)
@@ -173,7 +230,7 @@ export class Detector {
     }
     return { g, W, H };
   }
-  setRef(g, video) { this.ref = g; this.fullRef = video ? this.grabFull(video) : null; if (this.keepSnaps && video) this.refJpg = this.snapNow(video); }
+  setRef(g, video) { this.ref = g; this.onset = new Uint16Array(g.length); this.fullRef = video ? this.grabFull(video) : null; if (this.keepSnaps && video) this.refJpg = this.snapNow(video); }
   // colour JPEG of the current frame (training diagnostics only)
   snapNow(video) {
     try { const c = (this.sc ||= document.createElement('canvas')), s = Math.min(1, 1280 / video.videoWidth); c.width = Math.round(video.videoWidth * s); c.height = Math.round(video.videoHeight * s); c.getContext('2d').drawImage(video, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.82); } catch { return null; }
@@ -226,52 +283,76 @@ export class Detector {
     if (!g) return null;
     const W = this.canvas.width, H = this.canvas.height;
     if (!this.mask) this.buildMask();
-    if (!this.ref) { this.setRef(g, video); this.prev = g; this.empty = g; return null; }
+    if (!this.ref) { this.setRef(g, video); this.prev = g; if (!this.empty) this.setEmpty(g); return null; }
     const T = this.diffThreshold, m = this.mask;
     // global light change (auto exposure, white balance, clouds): fit g ≈ gain·ref + off on the board, take it out
     let n0 = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
-    for (let i = 0; i < g.length; i += 5) if (m[i]) { const x = this.ref[i], y = g[i]; n0++; sx += x; sy += y; sxx += x * x; sxy += x * y; }
+    for (let i = 0; i < g.length; i += 5) if (m[i] === 1) { const x = this.ref[i], y = g[i]; n0++; sx += x; sy += y; sxx += x * x; sxy += x * y; }
     let gain = 1, off = 0;
     if (n0 > 50) { const den = n0 * sxx - sx * sx; gain = den > 1e-6 ? (n0 * sxy - sx * sy) / den : 1; gain = Math.min(1.4, Math.max(0.7, gain)); off = (sy - gain * sx) / n0; }
     this.gain = gain; this.off = off;
-    let motion = 0, change = 0;
+    // the surround often changes brightness on its own (auto exposure, ring light): fit that too, frame to frame
+    let o0 = 0, ox = 0, oy = 0, oxx = 0, oxy = 0;
+    for (let i = 0; i < g.length; i += 5) if (m[i] === 2) { const x = this.prev[i], y = g[i]; o0++; ox += x; oy += y; oxx += x * x; oxy += x * y; }
+    let og = 1, oo = 0;
+    if (o0 > 50) { const den = o0 * oxx - ox * ox; og = den > 1e-6 ? (o0 * oxy - ox * oy) / den : 1; og = Math.min(1.6, Math.max(0.6, og)); oo = (oy - og * ox) / o0; }
+    const frame = (this.frame = (this.frame || 0) + 1) & 0xffff || 1, on = this.onset;
+    let motion = 0, change = 0, outerMotion = 0;
     for (let i = 0; i < g.length; i++) {
-      if (!m[i]) continue;
-      if (Math.abs(g[i] - this.prev[i]) > T) motion++;
-      if (Math.abs(g[i] - gain * this.ref[i] - off) > T) change++;
+      const k = m[i];
+      if (!k) continue;
+      const mv = Math.abs(g[i] - this.prev[i]) > T;
+      if (k === 2) { if (Math.abs(g[i] - og * this.prev[i] - oo) > T) outerMotion++; continue; }
+      if (mv) motion++;
+      if (Math.abs(g[i] - gain * this.ref[i] - off) > T) { change++; if (!on[i]) on[i] = frame; }
     }
     this.prev = g;
-    const mf = motion / this.maskCount, cf = change / this.maskCount;
-    this.debug = { motion: mf, change: cf };
-    const moving = mf > 0.0025;
-    if (moving) { this.stable = 0; if (cf > 0.2) this.state = 'busy'; return mf > 0.02 ? { type: 'motion' } : null; }
+    const mf = motion / this.maskCount, cf = change / this.maskCount, of = outerMotion / this.outerCount;
+    this.debug = { motion: mf, change: cf, outer: of };
+    // something moves next to the board (hand pulling darts, arm, body): wait until it is gone
+    const person = of > 0.03;
+    if (mf > 0.0025 || person) { this.stable = 0; if (cf > 0.2 || person) this.state = 'busy'; return mf > 0.02 || person ? { type: 'motion' } : null; }
     this.stable++;
     if (this.stable < 2) return null;
     // scene is still
-    if (this.state === 'busy') {
-      // big change happened (hand / pulling darts): accept new reference
-      this.state = 'idle'; this.setRef(g, video); this.empty = g;
-      return { type: 'clear' };
-    }
+    if (this.state === 'busy') { this.state = 'idle'; return this.settle(g, video, T); }
+    if (this.queue?.length) return this.queue.shift();
     if (cf < 0.0006) return null; // nothing new
-    if (cf > 0.12) { this.setRef(g, video); this.empty = g; return { type: 'clear' }; }
+    if (cf > 0.12) return this.settle(g, video, T);
     let hit = this.findDart(g, W, H, T);
-    if (hit?.big) { this.setRef(g, video); return { type: 'clear', big: true }; }
-    // darts pulled out: where something changed, the picture now looks like the empty board again
-    if (hit && this.empty && this.empty !== this.ref && this.removed(g, T)) { this.setRef(g, video); this.empty = g; return { type: 'clear', removed: true }; }
-    if (hit) hit = this.refineTip(hit, video);
-    const snap = this.keepSnaps && hit ? { before: this.refJpg, after: this.snapNow(video) } : null;
-    this.setRef(g, video); // absorb dart into reference
-    if (!hit) return { type: 'noise' };
-    const b = apply(this.cal.H, { x: hit.x / W, y: hit.y / H });
-    // board-space vector for one pixel step further along the dart axis towards the tip
-    const b2 = apply(this.cal.H, { x: (hit.x + hit.dx) / W, y: (hit.y + hit.dy) / H });
-    return { type: 'dart', x: b.x, y: b.y, ax: b2.x - b.x, ay: b2.y - b.y, conf: hit.conf, px: { x: hit.x / W, y: hit.y / H, dx: hit.dx, dy: hit.dy, size: hit.size, elong: hit.elong }, snap };
+    if (hit?.big) return { ...this.settle(g, video, T), big: true };
+    // darts pulled out (or one fell out): where something changed, the picture looks like the empty board again
+    if (hit && this.empty && this.removed(g, T)) return { ...this.settle(g, video, T), removed: true };
+    if (!hit) { this.setRef(g, video); this.addDart([], g); return { type: 'noise' }; }
+    // one or two new darts (two when they landed shortly one after the other); order = when each appeared
+    const hits = [hit, hit.next].filter(Boolean);
+    for (const h of hits) { let t = 0; for (const p of h.pix) t += on[p] || frame; h.onset = t / h.pix.length; }
+    hits.sort((a, b) => a.onset - b.onset);
+    const snapAfter = this.keepSnaps ? this.snapNow(video) : null, refJpg = this.refJpg;
+    const evs = hits.map((h0) => {
+      const h = this.refineTip(h0, video);
+      const b = apply(this.cal.H, { x: h.x / W, y: h.y / H });
+      // board-space vector for one pixel step further along the dart axis towards the tip
+      const b2 = apply(this.cal.H, { x: (h.x + h.dx) / W, y: (h.y + h.dy) / H });
+      return { type: 'dart', x: b.x, y: b.y, ax: b2.x - b.x, ay: b2.y - b.y, conf: hits.length > 1 ? h.conf * 0.8 : h.conf, px: { x: h.x / W, y: h.y / H, dx: h.dx, dy: h.dy, size: h.size, elong: h.elong }, snap: snapAfter ? { before: refJpg, after: snapAfter } : null };
+    });
+    for (const h of hits) this.addDart(h.pix, g);
+    this.setRef(g, video); // absorb dart(s) into reference
+    this.queue = evs.slice(1);
+    return evs[0];
+  }
+  // after a big change (hand, darts pulled, light, camera bumped): new reference; were the darts taken out?
+  settle(g, video, T) {
+    const gone = this.dartsGone(g, T);
+    this.setRef(g, video); this.queue = [];
+    if (gone) { this.setEmpty(g); return { type: 'clear' }; }
+    this.addDart([], g);
+    return { type: 'clear', still: true }; // darts are still in the board (e.g. a hand came and went)
   }
   findDart(g, W, H, T) {
     const ref = this.ref, m = this.mask, on = new Uint8Array(W * H);
     const off = this.off || 0, gain = this.gain || 1;
-    for (let i = 0; i < on.length; i++) if (m[i] && Math.abs(g[i] - gain * ref[i] - off) > T) on[i] = 1;
+    for (let i = 0; i < on.length; i++) if (m[i] === 1 && Math.abs(g[i] - gain * ref[i] - off) > T) on[i] = 1;
     // connected components (8-neighbourhood); a dart often splits into pieces (tip, barrel, flight)
     // where it matches the board colour, so merge all sizeable pieces near the largest one.
     const lab = new Int32Array(W * H), stack = [], comps = [];
@@ -296,7 +377,17 @@ export class Detector {
     }
     if (!comps.length) return null;
     comps.sort((a, b) => b.pts.length - a.pts.length);
-    if (this.geo) return this.dartByGeometry(comps, on, W, H);
+    if (this.geo) {
+      const h1 = this.dartByGeometry(comps, on, W, H);
+      if (!h1 || h1.big) return h1;
+      // a second dart in the same picture (two darts landed before the scene was still again)
+      const rest = comps.filter((c) => !h1.used.has(c)), L = h1.geo;
+      if (rest.length && rest[0].pts.length >= Math.max(25, 0.25 * L * L)) {
+        const h2 = this.dartByGeometry(rest, on, W, H);
+        if (h2 && !h2.big && h2.elong >= 2 && Math.hypot(h2.x - h1.x, h2.y - h1.y) > 0.3 * L) h1.next = h2;
+      }
+      return h1;
+    }
     const main = comps[0], reach = W * 0.22;
     let best = [];
     for (const c of comps) if (c === main || Math.hypot(c.cx - main.cx, c.cy - main.cy) < reach) best = best.concat(c.pts);
@@ -339,7 +430,7 @@ export class Detector {
       p.x += (ax * sgn - p.x) * k; p.y += (ay * sgn - p.y) * k; p.n++;
       const l = Math.hypot(p.x, p.y) || 1; p.x /= l; p.y /= l;
     }
-    return { x: tx, y: ty, dx: ax * sgn, dy: ay * sgn, conf, size: best.length, elong };
+    return { x: tx, y: ty, dx: ax * sgn, dy: ay * sgn, conf, size: best.length, elong, pix: best };
   }
 }
 function blur(g, W, H) {
