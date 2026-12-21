@@ -10,6 +10,7 @@ import { initStorage, setRaw, requestPersist } from './storage.js';
 import { initSafety, renderBackupBox, renderBackupBanner } from './safety.js';
 import { initTrainUI, renderTrainSetup } from './trainui.js';
 import { bestOf, beltHtml } from './training.js';
+import { saveVisits, deepStats, headToHead } from './stats.js';
 
 // load players/stats (localStorage + IndexedDB) before anything renders
 await initStorage();
@@ -133,6 +134,7 @@ function recentHtml(rows, withName) {
 }
 function renderDashboard() {
   renderBackupBanner();
+  if (screen === 'stats') setTimeout(renderDeep, 0);
   const ps = players();
   $('dResume').classList.toggle('hidden', !(match && !st.over));
   const sel = $('dashPlayer');
@@ -166,6 +168,36 @@ function renderDashboard() {
   $('quickStart').innerHTML = q.map((x) => `<button class="chip" data-q="${x.id}">${esc(x.t)}</button>`).join('');
 }
 $('homeMini').onclick = (e) => { const g = e.target.closest('[data-go]')?.dataset.go; if (g === 'new') show('setupScr'); else if (g) show(g); };
+// deeper stats (from per-visit data, saved since this version) + head-to-head
+function renderDeep() {
+  const pid = $('dashPlayer').value;
+  if (!pid) { $('deepBox').innerHTML = ''; $('h2hBox').innerHTML = ''; return; }
+  const days = +$('deepRange').value, d = deepStats(pid, days ? Date.now() - days * 864e5 : 0);
+  const pct = (h, t) => (t ? Math.round((h / t) * 100) + ' %' : '–');
+  const bar = (h, t) => `<i class="qbar"><b style="width:${t ? Math.round((h / t) * 100) : 0}%"></b></i>`;
+  const dbl = Object.entries(d.dbl).filter(([, x]) => x.tries >= 3).sort((a, b) => b[1].hits / b[1].tries - a[1].hits / a[1].tries);
+  $('deepBox').innerHTML = !d.games ? '<p class="hint">Diese Auswertungen sammeln jede Aufnahme. Sie starten mit dem ersten Spiel nach dem Update; ältere Spiele zählen weiter in Average, Rekorden und Verlauf.</p>' : `
+    <div class="kpis">
+      <div class="kpi"><b>${fmt(d.scoringAvg, 1)}</b><span>Scoring-Ø (Rest über 170)</span></div>
+      <div class="kpi"><b>${d.legs ? fmt(d.dartsPerLeg, 1) : '–'}</b><span>Darts pro gewonnenem Leg</span></div>
+      <div class="kpi"><b>${d.dist.v ? Math.round(((d.dist.s100 + d.dist.s140 + d.dist.s180) / d.dist.v) * 100) + ' %' : '–'}</b><span>Aufnahmen mit 100+</span></div>
+      <div class="kpi"><b>${d.games}</b><span>Spiele ausgewertet</span></div>
+    </div>
+    <div class="dashgrid">
+      <article class="card"><h3>Checkout-Quote nach Rest</h3>${[['2–40', d.co[0]], ['41–100', d.co[1]], ['101–170', d.co[2]]].map(([l, x]) => `<div class="qrow"><span>${l}</span>${bar(x.hits, x.tries)}<em>${pct(x.hits, x.tries)}</em><small>${x.hits}/${x.tries}</small></div>`).join('')}
+        <h3>Aufnahmen</h3>${[['60–99', d.dist.s60], ['100–139', d.dist.s100], ['140–179', d.dist.s140], ['180', d.dist.s180]].map(([l, n]) => `<div class="qrow"><span>${l}</span>${bar(n, d.dist.v)}<em>${n}</em><small>${pct(n, d.dist.v)}</small></div>`).join('')}</article>
+      <article class="card"><h3>Quote pro Doppel</h3>${dbl.length ? dbl.map(([k, x]) => `<div class="qrow"><span>${k}</span>${bar(x.hits, x.tries)}<em>${pct(x.hits, x.tries)}</em><small>${x.hits}/${x.tries}</small></div>`).join('') : '<p class="hint">Braucht Eingabe Dart für Dart („Einzeldarts“) und mindestens 3 Würfe auf ein Doppel.</p>'}</article>
+    </div>`;
+  const others = players().filter((p) => p.id !== pid);
+  const sel = $('h2hOpp'), keep = sel.value;
+  sel.innerHTML = others.map((p) => `<option value="${p.id}" ${p.id === keep ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const o = sel.value;
+  if (!o) { $('h2hBox').innerHTML = '<p class="hint">Lege einen zweiten Spieler an, dann siehst du hier eure direkte Bilanz.</p>'; return; }
+  const h = headToHead(history(), pid, o), me = player(pid), op = player(o);
+  $('h2hBox').innerHTML = h.n ? `<div class="h2h"><div><i class="av" style="background:${me.color}">${esc(me.name[0])}</i><b>${esc(me.name)}</b><em>Ø ${fmt(h.avgA, 2)}</em></div><strong>${h.wa} : ${h.wb}</strong><div><i class="av" style="background:${op.color}">${esc(op.name[0])}</i><b>${esc(op.name)}</b><em>Ø ${fmt(h.avgB, 2)}</em></div></div><p class="hint center">${h.n} gemeinsame Spiele</p>` : '<p class="hint">Noch kein gemeinsames Spiel.</p>';
+}
+$('deepRange').onchange = renderDeep;
+$('h2hOpp').onchange = renderDeep;
 $('dashPlayer').onchange = (e) => { store.set('dashPid', e.target.value); renderDashboard(); };
 $('dNew').onclick = () => show('setupScr');
 $('dResume').onclick = () => show('game');
@@ -330,6 +362,7 @@ function saveStats(finished) {
   const rows = recordsFromMatch(match, st, finished);
   const mine = rows.filter((r) => r.pid);
   if (mine.length) { addHistory(mine); requestPersist(); }
+  try { saveVisits(match); } catch (e) { console.warn('Aufnahmen nicht gespeichert', e); }
   match.saved = true; saveMatch();
 }
 
