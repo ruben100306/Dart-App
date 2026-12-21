@@ -4,6 +4,7 @@ import { newMatch, replay, addVisit, undo, visitFromDarts, visitFromTotal, avg, 
 import { LEVELS, levelById, botDart } from './bot.js';
 import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration, fitFromTaps, viewAngle } from './vision.js';
 import { Learner } from './learn.js';
+import * as LD from './learndata.js';
 import { pairCode, newPairCode, remoteUrl, PairHost, PairClient, TvClient, OnlineHost, OnlineGuest, onlineCode } from './pair.js';
 import { players, player, createPlayer, renamePlayer, setPlayerFav, deletePlayer, history, activeHistory, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG } from './profiles.js';
 import { initStorage, setRaw, requestPersist } from './storage.js';
@@ -635,6 +636,7 @@ function commitTurn() {
   // training data from camera darts
   if (turn.some((d) => d.obs)) for (const c of Object.values(cams)) if (c.det.dirPrior) learner.cam(c.id).dir = { ...c.det.dirPrior };
   for (const d of turn) if (d.obs?.length && !d.noLearn && d.pos) learner.learn(d.obs, d.pos, !!d.corrected);
+  if (learn.collect && activeCams().length) saveLearn(turn, 'match');
   turn = [];
   commitVisit(v);
 }
@@ -1203,7 +1205,7 @@ function camDart(g) {
   const f = learner.fuse(g.obs);
   if (!f) return null;
   const odds = segmentOdds(f.x, f.y, f.sigma || 2.5);
-  const d = { throw: odds[0].t, pos: { x: f.x, y: f.y }, obs: g.obs, source: 'cam', t: Date.now(), camsOn: activeCams().map((c) => c.id) };
+  const d = { throw: odds[0].t, pos: { x: f.x, y: f.y }, obs: g.obs, source: 'cam', t: Date.now(), camsOn: activeCams().map((c) => c.id), det0: label(odds[0].t) };
   if (odds[0].p < 0.7 && odds[1]) d.alts = [odds[0].t, odds[1].t];
   return d;
 }
@@ -1276,7 +1278,7 @@ $('aiStart').onclick = () => {
   }
   ai.on = true; ai.turn = []; ai.sel = -1; ai.check = false; for (const c of Object.values(cams)) c.det.keepSnaps = true; resetCams(); ensureDetecting(); renderAiCams(); renderAi();
 };
-$('aiStop').onclick = () => { for (const c of Object.values(cams)) c.det.keepSnaps = false; ai.on = false; ai.turn = []; ai.check = false; ai.sel = -1; renderAi(); };
+$('aiStop').onclick = () => { ai.on = false; syncSnaps(); ai.turn = []; ai.check = false; ai.sel = -1; renderAi(); };
 $('aiSave').onclick = () => {
   if (!ai.check) { if (ai.turn.length) { aiCheck(); renderAi(); } else toast('Erst Pfeile werfen'); return; }
   const open = ai.turn.findIndex((d) => !aiDone(d));
@@ -1286,6 +1288,43 @@ $('aiSave').onclick = () => {
 // round finished throwing: stop detecting, check dart by dart
 function aiCheck() { ai.check = true; ai.sel = ai.turn.findIndex((d) => !aiDone(d)); }
 const aiDone = (d) => d.phantom || !!d.truthT;
+// ---- training data for the neural network (kept apart from players and statistics) ----
+const learn = { collect: !!store.get('learnCollect', false) };
+function syncSnaps() { for (const c of Object.values(cams)) c.det.keepSnaps = !!(ai.on || learn.collect); }
+function saveLearn(list, kind) {
+  const recs = [];
+  for (const d of list) {
+    const truth = d.truthLabel || label(d.throw);
+    const views = (d.obs || []).filter((o) => o.snap).map((o) => ({ cam: o.cam, raw: { x: o.x, y: o.y, ax: o.ax, ay: o.ay, conf: o.conf }, px: o.snap.px, cal: o.snap.cal, before: o.snap.before, after: o.snap.after }));
+    if (views.length) recs.push({ kind, truth, truthPos: d.truthPos || (d.corrected && d.pos ? { x: d.pos.x, y: d.pos.y } : null), detected: d.det0 || truth, corrected: truth !== (d.det0 || truth) || !!d.truthPos, cams: views });
+    else if (d.source === 'manual' && truth !== 'Miss') recs.push({ kind, truth, truthPos: d.pos || null, detected: null, corrected: true, frames: activeCams().map((c) => ({ cam: c.id, cal: c.calPts, img: c.det.snapNow?.(c.video) })) });
+  }
+  if (recs.length) LD.addDarts(recs).then(renderLearn);
+}
+async function renderLearn() {
+  if (!$('learnCount')) return;
+  $('learnCollect').checked = learn.collect;
+  const n = await LD.counts();
+  $('learnCount').textContent = `${n.all} Pfeile gesammelt · ${n.open} noch nicht exportiert`;
+  $('learnExport').disabled = !n.open; $('learnDelete').disabled = n.all === n.open;
+}
+$('learnCollect').onchange = (e) => {
+  learn.collect = e.target.checked; store.set('learnCollect', learn.collect); syncSnaps(); renderLearn();
+  toast(learn.collect ? 'Im Match werden jetzt Lerndaten gesammelt' : 'Lerndaten im Match: aus');
+};
+$('learnExport').onclick = async () => {
+  const batch = await LD.takeBatch(250);
+  if (!batch.length) { toast('Keine neuen Lerndaten'); return; }
+  const blob = new Blob([JSON.stringify(LD.toFile(batch, { ua: navigator.userAgent, model: learner.stats() }))], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `dartapp-lerndaten-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  toast(`${batch.length} Pfeile exportiert`); renderLearn();
+};
+$('learnDelete').onclick = async () => {
+  if (!confirm('Bereits exportierte Lerndaten vom Gerät löschen? (Spieler und Statistiken bleiben erhalten.)')) return;
+  const n = await LD.deleteExported(); toast(`${n || 0} exportierte Pfeile gelöscht`); renderLearn();
+};
+syncSnaps();
 function aiTruth(d) { return d.phantom ? null : d.truthT || d.throw; }
 function renderAi() {
   const act = activeCams().length;
@@ -1375,6 +1414,7 @@ function aiCommit() {
   }
   for (const d of ai.turn) for (const o of d.obs || []) if (o.snap) ai.diag.push({ cam: o.cam, detected: label(d.throw), truth: d.phantom ? 'kein Dart' : label(aiTruth(d)), truthPos: d.truthPos, raw: { x: o.x, y: o.y, ax: o.ax, ay: o.ay, conf: o.conf }, camsOn: d.camsOn, t: d.t ? new Date(d.t).toISOString() : null, px: o.snap.px, cal: o.snap.cal, before: o.snap.before, after: o.snap.after });
   for (const d of ai.turn) if (d.source === 'manual' && d.truthT) ai.diag.push({ missed: true, truth: label(d.truthT), frames: Object.values(cams).filter((c) => c.stream).map((c) => ({ cam: c.id, img: c.det.snapNow?.(c.video) })) });
+  saveLearn(ai.turn.map((d) => ({ ...d, truthLabel: d.phantom ? 'kein Dart' : label(aiTruth(d)) })), 'training');
   if (ai.diag.length > 45) ai.diag.splice(0, ai.diag.length - 45);
   $('aiDiag').classList.toggle('hidden', !ai.diag.length);
   for (const c of Object.values(cams)) if (c.det.dirPrior) learner.cam(c.id).dir = { ...c.det.dirPrior };
@@ -1405,6 +1445,7 @@ function drawAiCams() {
   });
 }
 function renderModel(statsOnly) {
+  renderLearn();
   if (!statsOnly) { renderAi(); if (ai.on) renderAiCams(); }
   const s = learner.stats();
   $('mAcc').textContent = s.total ? Math.round(s.acc * 100) + ' %' : '–';

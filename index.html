@@ -336,6 +336,14 @@
     <div class="kpi"><b id="mTotal">0</b><span>Darts gelernt</span></div>
     <div class="kpi"><b id="mErr">–</b><span>Restfehler (mm)</span></div>
   </div>
+  <section class="curvebox learnbox">
+    <h2>Lerndaten für das neuronale Netz</h2>
+    <p class="hint">Die App speichert zu jedem erkannten Pfeil die Kamerabilder und den Wert, der am Ende wirklich zählt. Im KI-Training immer, im Match, wenn der Schalter an ist. Korrigiere falsche Werte wie gewohnt. Tippst du dabei auf die Stelle im Board, wo der Pfeil steckt, sind die Daten am wertvollsten. Spieler und Statistiken liegen getrennt davon und sind nicht betroffen.</p>
+    <label class="switchrow"><input type="checkbox" id="learnCollect"> Im Match mitlernen (Bilder sammeln)</label>
+    <p class="learncount" id="learnCount">…</p>
+    <div class="row"><button class="primary" id="learnExport">📦 Lerndaten exportieren</button><button class="ghost" id="learnDelete">Exportierte löschen</button></div>
+    <p class="hint small">Eine Datei enthält bis zu 250 Pfeile. Schick mir die Dateien, dann trainiere ich das Netz damit.</p>
+  </section>
   <section class="curvebox"><h2>Lernkurve (je 20 Darts)</h2><div class="curve" id="mCurve"></div></section>
   <section class="curvebox"><h2>Kameras</h2><div id="mCams"></div></section>
   <div class="actions">

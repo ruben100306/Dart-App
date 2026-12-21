@@ -774,3 +774,7 @@ body[data-screen=remote] .mainnav{display:none}
 .camcard.off .vid,.camcard.off .row,.camcard.off .hint{display:none}
 .linkbtn{background:none;border:0;color:inherit;text-decoration:underline;padding:0;cursor:pointer;font:inherit}
 .angok{color:#7be0a2}.angwarn{color:#ffc66b}
+
+.learnbox .switchrow{display:flex;align-items:center;gap:10px;font-weight:600;margin:10px 0}
+.learnbox .switchrow input{width:24px;height:24px;accent-color:#22a05a}
+.learncount{font-size:18px;font-weight:700;margin:6px 0}
