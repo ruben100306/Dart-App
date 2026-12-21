@@ -306,6 +306,7 @@ export class Detector {
       if (mv) motion++;
       if (Math.abs(g[i] - gain * this.ref[i] - off) > T) { change++; if (!on[i]) on[i] = frame; }
     }
+    const last = this.prev;
     this.prev = g;
     const mf = motion / this.maskCount, cf = change / this.maskCount, of = outerMotion / this.outerCount;
     this.debug = { motion: mf, change: cf, outer: of };
@@ -325,6 +326,12 @@ export class Detector {
     if (hit && this.empty && this.removed(g, T)) return { ...this.settle(g, video, T), removed: true };
     if (!hit) { this.setRef(g, video); this.addDart([], g); return { type: 'noise' }; }
     // one or two new darts (two when they landed shortly one after the other); order = when each appeared
+    // A dart that is really in the board was already there in the last picture and does not move.
+    // Something that showed up only now or moves (a dart flying past, a wobbling flight) waits a frame.
+    const fresh = (h) => { let now = 0, mv = 0; for (const p of h.pix) { if (on[p] === frame) now++; if (Math.abs(g[p] - last[p]) > T) mv++; } return now > 0.6 * h.pix.length || mv > 0.35 * h.pix.length; };
+    if (fresh(hit)) { this.waited = (this.waited || 0) + 1; if (this.waited < 4) return null; }
+    this.waited = 0;
+    if (hit.next && fresh(hit.next)) hit.next = null;
     const hits = [hit, hit.next].filter(Boolean);
     for (const h of hits) { let t = 0; for (const p of h.pix) t += on[p] || frame; h.onset = t / h.pix.length; }
     hits.sort((a, b) => a.onset - b.onset);

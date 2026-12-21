@@ -1169,7 +1169,7 @@ function tick() {
   }
 }
 function onCamDart(c, ev) {
-  const obs = { cam: c.id, x: ev.x, y: ev.y, ax: ev.ax, ay: ev.ay, conf: ev.conf };
+  const obs = { cam: c.id, x: ev.x, y: ev.y, ax: ev.ax, ay: ev.ay, conf: ev.conf, size: ev.px?.size || 0 };
   if (ev.snap) Object.defineProperty(obs, 'snap', { value: { ...ev.snap, px: ev.px, cal: c.calPts }, enumerable: false }); // not stored in the model
   const now = Date.now(), list = aiOn() ? ai.turn : turn;
   // Another camera's view of a dart we already have is matched by position, not by time, so a camera
@@ -1207,7 +1207,18 @@ function camDart(g) {
   if (odds[0].p < 0.7 && odds[1]) d.alts = [odds[0].t, odds[1].t];
   return d;
 }
+// typical size of a dart in each camera (pixels that changed), learned from darts both cameras saw
+const camSize = {};
+// With two or more cameras, a small change that only one camera saw is no dart (a flight wobbling,
+// light flicker, a dart flying past); it would take a slot and push the real darts back.
+function phantom(g) {
+  if (activeCams().length < 2) return false;
+  if (g.obs.length > 1) { for (const o of g.obs) if (o.size) camSize[o.cam] = camSize[o.cam] ? camSize[o.cam] * 0.8 + o.size * 0.2 : o.size; return false; }
+  const o = g.obs[0];
+  return o.size > 0 && o.size < Math.max(35, 0.2 * (camSize[o.cam] || 0));
+}
 function finalizeGroup(g) {
+  if (phantom(g)) return;
   if (aiOn()) { if (ai.turn.length < 3 && !ai.check) { const d = camDart(g); if (d) { ai.turn.push(d); if (ai.turn.length === 3) aiCheck(); renderAi(); } } return; }
   if (turn.length >= 3 || !match || st.over || isBotTurn()) return;
   const d = camDart(g);
