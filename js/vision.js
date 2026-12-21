@@ -181,7 +181,7 @@ export class Detector {
       const al = (c.cx - main.cx) * ux + (c.cy - main.cy) * uy, d = Math.hypot(c.cx - main.cx, c.cy - main.cy);
       // pieces of the same dart lie on its line (towards the board); a piece off to the side is another dart
       const perp = Math.abs(-(c.cx - main.cx) * uy + (c.cy - main.cy) * ux);
-      if (c === main || (d < 3 * L60 && al < 0.3 * L60 && perp < Math.max(6, 0.45 * L60))) { used.add(c); for (const p of c.pts) pts.push(p); }
+      if (c === main || (d < 3 * L60 && al < 0.3 * L60 && perp < Math.max(8, 0.9 * L60))) { used.add(c); for (const p of c.pts) pts.push(p); }
     }
     if (pts.length < 8) return null;
     // dart axis from the pixels (darts do not stick out exactly straight); fall back to the geometric direction

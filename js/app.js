@@ -830,6 +830,7 @@ const cams = {
   local: { id: 'local', name: 'Tablet', video: $('vLocal'), ov: $('ovLocal'), st: $('stLocal'), ang: $('angLocal'), stream: null, det: new Detector(), hits: [] },
 };
 const phones = [cams.remote, cams.remote2];
+const camLog = []; // when phones connect and drop (goes into the diagnostic file)
 // which cameras count (switch "benutzen" on each card); the tablet camera can be switched off when two phones film
 const camUse = { local: true, remote: true, remote2: true, ...store.get('camUse', {}) };
 for (const c of Object.values(cams)) c.use = camUse[c.id] !== false;
@@ -902,18 +903,19 @@ function startHost() {
       c.qr.querySelector('.qrc').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
     } catch { c.qr.querySelector('.qrc').textContent = 'QR nicht verfügbar'; }
   }
-  const dropPhone = (c) => { c.stream = null; c.peer = null; c.video.srcObject = null; c.qr.classList.remove('hidden'); setCamStatus(c, 'getrennt · wartet'); renderCamStrip(); };
+  const dropPhone = (c) => { camLog.push({ t: new Date().toISOString(), cam: c.id, ev: 'getrennt' }); c.stream = null; c.peer = null; c.video.srcObject = null; c.qr.classList.remove('hidden'); setCamStatus(c, 'getrennt · wartet'); renderCamStrip(); toast(`${c.name} getrennt – verbindet sich automatisch neu`); };
   host = new PairHost(code, {
     onTv: (conn) => onTvConnected(conn),
-    onStream: async (s, peerId, slot) => {
+    onStream: async (s, peerId, slot, call) => {
       // the phone says which slot it is (from its QR code); old links without slot take the first free one
       const c = slot === 2 ? cams.remote2 : slot === 1 ? cams.remote : (phones.find((x) => !x.stream) || cams.remote);
-      c.stream = s; c.peer = peerId; c.video.srcObject = s; await c.video.play().catch(() => {});
+      camLog.push({ t: new Date().toISOString(), cam: c.id, ev: 'verbunden' });
+      c.stream = s; c.peer = peerId; c.call = call; c.video.srcObject = s; await c.video.play().catch(() => {});
       c.qr.classList.add('hidden'); c.det.resetReference();
       setCamStatus(c, c.cal ? 'verbunden · kalibriert' : 'verbunden · bitte kalibrieren', c.cal ? 'ok' : '');
       toast(`${c.name} verbunden`); ensureDetecting(); renderCamStrip(); refreshTvStreams(); autoSetupCam(c);
     },
-    onClose: (peerId) => { for (const c of phones) if (c.peer === peerId) dropPhone(c); },
+    onClose: (peerId, call) => { for (const c of phones) if (c.peer === peerId && (!call || !c.call || c.call === call)) dropPhone(c); },
     onStatus: (k, msg) => { for (const c of phones) if (!c.stream) setCamStatus(c, msg, k === 'error' ? 'err' : ''); },
   });
 }
@@ -1175,6 +1177,8 @@ function onCamDart(c, ev) {
   const near = (o) => Math.hypot(o.x - obs.x, o.y - obs.y);
   let best = null, bd = 50;
   for (const g of groups) if (!g.obs.some((o) => o.cam === c.id) && near(g.obs[0]) < bd) { bd = near(g.obs[0]); best = g; }
+  // cameras that disagree a lot: still the same dart if it is the only open one and arrived together
+  if (!best) { const open = groups.filter((g) => !g.obs.some((o) => o.cam === c.id) && now - g.t < 1000); if (open.length === 1 && groups.length === 1) best = open[0]; }
   if (best) { best.obs.push(obs); return; }
   // ... or to a dart that was already counted a moment ago (its position gets more exact)
   const late = list.filter((d) => d.source === 'cam' && d.obs && now - (d.t || 0) < 4000 && !d.obs.some((o) => o.cam === c.id) && near(d.obs[0]) < 50)
@@ -1199,7 +1203,7 @@ function camDart(g) {
   const f = learner.fuse(g.obs);
   if (!f) return null;
   const odds = segmentOdds(f.x, f.y, f.sigma || 2.5);
-  const d = { throw: odds[0].t, pos: { x: f.x, y: f.y }, obs: g.obs, source: 'cam', t: Date.now() };
+  const d = { throw: odds[0].t, pos: { x: f.x, y: f.y }, obs: g.obs, source: 'cam', t: Date.now(), camsOn: activeCams().map((c) => c.id) };
   if (odds[0].p < 0.7 && odds[1]) d.alts = [odds[0].t, odds[1].t];
   return d;
 }
@@ -1358,7 +1362,7 @@ function aiCommit() {
     const pos = d.truthPos || nearestInSegment(d.pos, t);
     learner.learn(d.obs, pos, !right || !!d.truthPos);
   }
-  for (const d of ai.turn) for (const o of d.obs || []) if (o.snap) ai.diag.push({ cam: o.cam, detected: label(d.throw), truth: d.phantom ? 'kein Dart' : label(aiTruth(d)), truthPos: d.truthPos, raw: { x: o.x, y: o.y, ax: o.ax, ay: o.ay, conf: o.conf }, px: o.snap.px, cal: o.snap.cal, before: o.snap.before, after: o.snap.after });
+  for (const d of ai.turn) for (const o of d.obs || []) if (o.snap) ai.diag.push({ cam: o.cam, detected: label(d.throw), truth: d.phantom ? 'kein Dart' : label(aiTruth(d)), truthPos: d.truthPos, raw: { x: o.x, y: o.y, ax: o.ax, ay: o.ay, conf: o.conf }, camsOn: d.camsOn, t: d.t ? new Date(d.t).toISOString() : null, px: o.snap.px, cal: o.snap.cal, before: o.snap.before, after: o.snap.after });
   for (const d of ai.turn) if (d.source === 'manual' && d.truthT) ai.diag.push({ missed: true, truth: label(d.truthT), frames: Object.values(cams).filter((c) => c.stream).map((c) => ({ cam: c.id, img: c.det.snapNow?.(c.video) })) });
   if (ai.diag.length > 45) ai.diag.splice(0, ai.diag.length - 45);
   $('aiDiag').classList.toggle('hidden', !ai.diag.length);
@@ -1367,7 +1371,7 @@ function aiCommit() {
   ai.turn = []; ai.sel = -1; ai.check = false; resetCams(); renderAi(); renderModel(true);
 }
 $('aiDiag').onclick = () => {
-  const data = JSON.stringify({ app: 'dartapp', kind: 'diagnose', date: new Date().toISOString(), ua: navigator.userAgent, model: learner.stats(), darts: ai.diag });
+  const data = JSON.stringify({ app: 'dartapp', kind: 'diagnose', date: new Date().toISOString(), ua: navigator.userAgent, model: learner.stats(), connections: camLog, darts: ai.diag });
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   a.download = `dartapp-diagnose-${new Date().toISOString().slice(0, 10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   toast('Diagnose gespeichert. Schick mir die Datei im Chat.', 4000);
@@ -1438,8 +1442,16 @@ async function remoteMode(code) {
       keepAwake();
       if (client) client.replaceStream(stream);
       else client = new PairClient(code, stream, { onStatus: status, slot });
+      // the phone stops the camera on its own sometimes (screen lock, other app): start it again
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => setTimeout(start, 500));
     } catch (e) { status('error', 'Kein Kamerazugriff: ' + e.name); }
   };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    keepAwake();
+    if (!stream || stream.getVideoTracks().every((t) => t.readyState === 'ended')) start();
+    else client?.checkAlive();
+  });
   $('rStart').onclick = start;
   $('rFlip').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; start(); };
   // Peer library is loaded with defer; wait for it
@@ -1668,7 +1680,7 @@ function tvRemoteMode(code) {
 }
 
 // test hook (used by the automated browser tests)
-window.dartDebug = { cams, trackCam, ai, learner, finalizeGroup, setMode: (m) => setMode(m) };
+window.dartDebug = { camLog, cams, trackCam, ai, learner, finalizeGroup, setMode: (m) => setMode(m) };
 
 // =====================================================================
 // BOOT

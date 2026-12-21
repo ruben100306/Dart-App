@@ -32,9 +32,9 @@ export class PairHost {
     this.peer.on('call', (call) => {
       call.answer();
       const slot = Number(call.metadata?.slot) || 0;
-      call.on('stream', (s) => { this.calls.set(call.peer, call); this.onStream?.(s, call.peer, slot); this.onStatus?.('connected', 'Handy verbunden'); });
+      call.on('stream', (s) => { this.calls.set(call.peer, call); this.onStream?.(s, call.peer, slot, call); this.onStatus?.('connected', 'Handy verbunden'); });
       let gone = false;
-      const lost = () => { if (gone) return; gone = true; this.calls.delete(call.peer); this.onClose?.(call.peer); this.onStatus?.('ready', 'Handy getrennt – wartet'); };
+      const lost = () => { if (gone) return; gone = true; if (this.calls.get(call.peer) === call) this.calls.delete(call.peer); this.onClose?.(call.peer, call); this.onStatus?.('ready', 'Handy getrennt – wartet'); };
       call.on('close', lost);
       // a phone that is switched off or loses WLAN often sends no "close": watch the connection itself
       const pc = call.peerConnection;
@@ -43,7 +43,7 @@ export class PairHost {
         if (st === 'failed' || st === 'closed') lost();
         else if (st === 'disconnected') setTimeout(() => { if (pc.iceConnectionState === 'disconnected') lost(); }, 4000);
       });
-      call.on('error', () => this.onClose?.(call.peer));
+      call.on('error', lost);
     });
     this.peer.on('connection', (conn) => {
       if (conn.metadata?.role !== 'tv') return;
@@ -70,6 +70,8 @@ export class PairClient {
     if (typeof Peer === 'undefined') { this.onStatus?.('error', 'Kopplungs-Bibliothek nicht geladen'); return; }
     this.peer = new Peer({ debug: 1, ...SERVER });
     this.peer.on('open', () => this.callHost());
+    // lost the broker (only needed to (re)connect): get it back
+    this.peer.on('disconnected', () => { setTimeout(() => { try { if (!this.peer.destroyed) this.peer.reconnect(); } catch {} }, 2000); });
     this.peer.on('error', (e) => {
       this.onStatus?.('error', e.type === 'peer-unavailable' ? 'Tablet nicht gefunden – ist die Kamera-Seite dort offen?' : 'Fehler: ' + e.type);
       clearTimeout(this.retry); this.retry = setTimeout(() => this.callHost(), 4000);
@@ -78,10 +80,12 @@ export class PairClient {
   callHost() {
     if (!this.peer || this.peer.destroyed) return;
     this.onStatus?.('connecting', 'Verbinde mit Tablet …');
-    try { this.call?.close(); } catch {}
-    this.call = this.peer.call(PREFIX + this.code, this.stream, { metadata: { slot: this.slot } });
-    if (!this.call) return;
-    this.call.on('close', () => { this.onStatus?.('error', 'Verbindung getrennt – versuche erneut …'); clearTimeout(this.retry); this.retry = setTimeout(() => this.callHost(), 3000); });
+    const old = this.call; this.call = null;
+    try { old?.close(); } catch {} // closed on purpose: its close event must not start another call
+    const call = this.peer.call(PREFIX + this.code, this.stream, { metadata: { slot: this.slot } });
+    if (!call) return;
+    this.call = call;
+    call.on('close', () => { if (this.call !== call) return; this.onStatus?.('error', 'Verbindung getrennt – versuche erneut …'); clearTimeout(this.retry); this.retry = setTimeout(() => this.callHost(), 3000); });
     // PeerJS has no "answered" event on the caller; detect via ICE state
     const pc = this.call.peerConnection;
     const check = () => {
@@ -90,6 +94,21 @@ export class PairClient {
       if (s === 'failed') this.onStatus?.('error', 'Verbindung fehlgeschlagen – gleiches WLAN?');
     };
     pc?.addEventListener('iceconnectionstatechange', check);
+    // connection lost without a "close" (WLAN hiccup, phone was asleep): call again
+    pc?.addEventListener('iceconnectionstatechange', () => {
+      const st = pc.iceConnectionState;
+      if (this.call !== call) return;
+      if (st === 'failed') this.redial();
+      else if (st === 'disconnected') { clearTimeout(this.dt); this.dt = setTimeout(() => { if (this.call === call && pc.iceConnectionState === 'disconnected') this.redial(); }, 3000); }
+    });
+  }
+  redial() { this.onStatus?.('connecting', 'Verbindung weg – verbinde neu …'); clearTimeout(this.retry); this.retry = setTimeout(() => this.callHost(), 500); }
+  // after the phone was in the background: is the line still up?
+  checkAlive() {
+    if (!this.peer || this.peer.destroyed) return this.connect();
+    if (this.peer.disconnected) { try { this.peer.reconnect(); } catch {} }
+    const st = this.call?.peerConnection?.iceConnectionState;
+    if (!this.call || st === 'failed' || st === 'disconnected' || st === 'closed') this.redial();
   }
   replaceStream(stream) {
     this.stream = stream;

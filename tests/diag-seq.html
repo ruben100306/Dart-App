@@ -13,7 +13,7 @@ const d = await (await fetch(file)).json();
 const load = (u) => new Promise((res) => { const i = new Image(); i.onload = () => { Object.defineProperty(i, 'videoWidth', { value: i.naturalWidth }); Object.defineProperty(i, 'videoHeight', { value: i.naturalHeight }); res(i); }; i.src = u; });
 const lab = (e) => (!e ? '-' : e.type === 'dart' ? label(segmentAt(e.x, e.y)) : e.type + (e.removed ? '(raus)' : e.big ? '(gross)' : e.still ? '(still)' : ''));
 const out = [];
-for (const cam of [...new Set(d.darts.map((x) => x.cam))]) {
+for (const cam of [...new Set(d.darts.filter((x) => x.cam).map((x) => x.cam))]) {
   const items = d.darts.map((x, i) => ({ ...x, i })).filter((x) => x.cam === cam && !x.missed);
   for (const [name, V] of [['neu', NEW], ['alt', OLD]]) {
     let det = new V.Detector(); det.setCalibration(V.calibrationMatrices(items[0].cal));
