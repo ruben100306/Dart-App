@@ -1,33 +1,53 @@
-// Player accounts + match / training history (stored on this device in localStorage).
+// Player accounts + match / training history. Stored through storage.js
+// (localStorage under the same keys as always, mirrored to IndexedDB).
 import { label, R, ORDER } from './board.js';
+import { getJSON, setJSON, getRaw, setRaw, allKeys } from './storage.js';
 
-const K = { players: 'dartapp.players', hist: 'dartapp.history', train: 'dartapp.training' };
-const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
-const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { console.warn('Speichern fehlgeschlagen', e); } };
+const K = { players: 'dartapp.players', hist: 'dartapp.history', train: 'dartapp.training', pre: 'dartapp.preImport', backup: 'dartapp.lastBackup' };
+const read = (k, d) => getJSON(k, d);
+const write = (k, v) => setJSON(k, v);
 const COLORS = ['#e0393b', '#22a05a', '#f2c14e', '#3d8bfd', '#b56cf0', '#ff8a3d', '#1fc8c8', '#e85d9e'];
 
-export const players = () => read(K.players, []);
+// Deleted players stay in the list with a `deleted` timestamp (trash) and keep all their games.
+export const allPlayers = () => read(K.players, []);
+export const players = () => allPlayers().filter((p) => !p.deleted);
+export const deletedPlayers = () => allPlayers().filter((p) => p.deleted);
 export const player = (id) => players().find((p) => p.id === id) || null;
+export const anyPlayer = (id) => allPlayers().find((p) => p.id === id) || null;
+const activeIds = () => new Set(players().map((p) => p.id));
 export function createPlayer(name) {
   name = String(name || '').trim().slice(0, 18);
   if (!name) throw new Error('Name fehlt');
-  const list = players();
-  if (list.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new Error('Name gibt es schon');
+  const list = allPlayers();
+  const same = list.find((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (same) throw new Error(same.deleted ? 'Name liegt im Papierkorb, dort wiederherstellen' : 'Name gibt es schon');
   const p = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, color: COLORS[list.length % COLORS.length], created: Date.now() };
   list.push(p); write(K.players, list);
   return p;
 }
 export function renamePlayer(id, name) {
-  const list = players(), p = list.find((x) => x.id === id);
+  const list = allPlayers(), p = list.find((x) => x.id === id);
   if (p && name.trim()) { p.name = name.trim().slice(0, 18); write(K.players, list); }
 }
+// Soft delete: moves the player to the trash. Games and trainings are kept.
 export function deletePlayer(id) {
-  write(K.players, players().filter((p) => p.id !== id));
+  const list = allPlayers(), p = list.find((x) => x.id === id);
+  if (p) { p.deleted = Date.now(); write(K.players, list); }
+}
+export function restorePlayer(id) {
+  const list = allPlayers(), p = list.find((x) => x.id === id);
+  if (p) { delete p.deleted; write(K.players, list); }
+}
+// Permanent delete, only from the trash after an explicit confirmation.
+export function purgePlayer(id) {
+  write(K.players, allPlayers().filter((p) => p.id !== id));
   write(K.hist, history().filter((h) => h.pid !== id));
   write(K.train, trainings().filter((h) => h.pid !== id));
 }
 
 export const history = () => read(K.hist, []);
+// history of players that are not in the trash
+export const activeHistory = () => { const ids = activeIds(); return history().filter((r) => r.pid && ids.has(r.pid)); };
 export const trainings = () => read(K.train, []);
 export function addHistory(rows) { const h = history(); h.push(...rows); write(K.hist, h); }
 export function addTraining(row) { const h = trainings(); h.push(row); write(K.train, h); }
@@ -121,13 +141,57 @@ export function heatmapSVG(hits, pts = []) {
   return { svg: s, total, miss: hits.Miss || 0 };
 }
 
-// Backup of everything
+// ---------- Backup ----------
+// Format: flat object { 'dartapp.<key>': '<raw string>' } (unchanged, so old backups still load).
 export function exportAll() {
-  const keys = Object.keys(localStorage).filter((k) => k.startsWith('dartapp.'));
-  return JSON.stringify(Object.fromEntries(keys.map((k) => [k, localStorage.getItem(k)])));
+  const keys = allKeys().filter((k) => k !== K.pre);
+  return JSON.stringify(Object.fromEntries(keys.map((k) => [k, getRaw(k)])));
 }
+export function markBackup() { write(K.backup, { date: Date.now(), games: history().length }); }
+export const lastBackup = () => read(K.backup, null);
+
+const parseArr = (v) => { try { const a = JSON.parse(v); return Array.isArray(a) ? a : []; } catch { return []; } };
+const trainKey = (t) => `${t.pid}|${t.date}|${t.mode}`;
+// Merge a backup into the current data. Nothing that exists here is removed.
+// Before merging, the current state is kept in dartapp.preImport so the import can be undone.
 export function importAll(json) {
   const d = JSON.parse(json);
-  if (!d['dartapp.players']) throw new Error('Keine Dartapp-Sicherung');
-  for (const [k, v] of Object.entries(d)) if (k.startsWith('dartapp.')) localStorage.setItem(k, v);
+  if (!d || typeof d !== 'object' || !d[K.players]) throw new Error('Keine Dartapp-Sicherung');
+  const inP = parseArr(d[K.players]), inH = parseArr(d[K.hist]), inT = parseArr(d[K.train]);
+  const snap = { date: Date.now(), players: getRaw(K.players), hist: getRaw(K.hist), train: getRaw(K.train) };
+  const P = allPlayers(), ids = new Set(P.map((p) => p.id));
+  let addedP = 0, addedH = 0, addedT = 0;
+  for (const p of inP) {
+    if (!p || !p.id) continue;
+    if (ids.has(p.id)) continue;
+    let name = p.name;
+    if (P.some((x) => x.name.toLowerCase() === String(name).toLowerCase())) name = (String(name).slice(0, 15) + ' (2)');
+    P.push({ ...p, name }); ids.add(p.id); addedP++;
+  }
+  const H = history(), hIds = new Set(H.map((r) => r.id));
+  for (const r of inH) if (r && r.id && !hIds.has(r.id)) { H.push(r); hIds.add(r.id); addedH++; }
+  H.sort((a, b) => (a.date || 0) - (b.date || 0));
+  const T = trainings(), tIds = new Set(T.map(trainKey));
+  for (const t of inT) if (t && !tIds.has(trainKey(t))) { T.push(t); tIds.add(trainKey(t)); addedT++; }
+  T.sort((a, b) => (a.date || 0) - (b.date || 0));
+  snap.afterH = H.length; snap.afterT = T.length;
+  write(K.pre, snap);
+  write(K.players, P); write(K.hist, H); write(K.train, T);
+  // other keys (settings, camera model): only fill in what is missing here
+  for (const [k, v] of Object.entries(d)) {
+    if (!k.startsWith('dartapp.') || [K.players, K.hist, K.train, K.pre, K.backup, 'dartapp.revs'].includes(k)) continue;
+    if (getRaw(k) == null && typeof v === 'string') setRaw(k, v);
+  }
+  return { addedP, addedH, addedT };
+}
+export const preImport = () => read(K.pre, null);
+// Only possible while no game or training was saved after the import (so nothing new gets lost).
+export const canUndoImport = () => { const s = preImport(); return !!s && history().length === s.afterH && trainings().length === s.afterT; };
+export function undoImport() {
+  const s = preImport(); if (!s || !canUndoImport()) return false;
+  setRaw(K.players, s.players ?? '[]');
+  setRaw(K.hist, s.hist ?? '[]');
+  setRaw(K.train, s.train ?? '[]');
+  write(K.pre, null);
+  return true;
 }

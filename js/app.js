@@ -5,15 +5,20 @@ import { LEVELS, levelById, botDart } from './bot.js';
 import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration, fitFromTaps } from './vision.js';
 import { Learner } from './learn.js';
 import { pairCode, newPairCode, remoteUrl, PairHost, PairClient, TvClient, OnlineHost, OnlineGuest, onlineCode } from './pair.js';
-import { players, player, createPlayer, renamePlayer, deletePlayer, history, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG, exportAll, importAll } from './profiles.js';
+import { players, player, createPlayer, renamePlayer, deletePlayer, history, activeHistory, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG } from './profiles.js';
+import { initStorage, setRaw, requestPersist } from './storage.js';
+import { initSafety, renderBackupBox, renderBackupBanner } from './safety.js';
 import { MODES as TMODES, startTraining } from './training.js';
+
+// load players/stats (localStorage + IndexedDB) before anything renders
+await initStorage();
 
 // ---------- helpers ----------
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const store = {
   get(k, d) { try { const v = localStorage.getItem('dartapp.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('dartapp.' + k, JSON.stringify(v)); } catch {} },
+  set(k, v) { setRaw('dartapp.' + k, JSON.stringify(v)); },
   del(k) { try { localStorage.removeItem('dartapp.' + k); } catch {} },
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -113,6 +118,7 @@ function recentHtml(rows, withName) {
     <span class="ravg">${fmt(r.avg)}</span></div>`).join('')}</div>`;
 }
 function renderDashboard() {
+  renderBackupBanner();
   const ps = players();
   $('dResume').classList.toggle('hidden', !(match && !st.over));
   const sel = $('dashPlayer');
@@ -131,7 +137,7 @@ function renderDashboard() {
   // leaderboard + records
   const board = ps.map((p) => ({ p, s: summary(p.id) })).filter((x) => x.s.played).sort((a, b) => b.s.avg - a.s.avg);
   $('dashBoardList').innerHTML = board.length ? `<ol class="lead">${board.map((x, i) => `<li><span class="rank">${i + 1}</span><i class="av" style="background:${x.p.color}">${esc(x.p.name[0] || '?')}</i><b>${esc(x.p.name)}</b><span>${x.s.played} Spiele</span><em>${fmt(x.s.avg, 2)}</em></li>`).join('')}</ol>` : '<p class="hint">Leg Accounts an und spiel ein paar Runden.</p>';
-  const h = history().filter((r) => r.pid);
+  const h = activeHistory();
   const best = (f) => h.reduce((a, r) => (f(r) > (a ? f(a) : 0) ? r : a), null);
   const rec = [['Bester Match-Average', best((r) => r.avg), (r) => fmt(r.avg, 2)], ['Höchstes Finish', best((r) => r.highFinish || 0), (r) => r.highFinish], ['Meiste 180er in einem Spiel', best((r) => r.s180), (r) => r.s180 + '×'], ['Höchste Aufnahme', best((r) => r.high || 0), (r) => r.high]];
   $('dashRecords').innerHTML = h.length ? `<div class="recs">${rec.map(([l, r, f]) => r ? `<div><span>${l}</span><b>${f(r)}</b><small>${esc(r.name)} · ${fmtDate(r.date)}</small></div>` : '').join('')}</div>` : '<p class="hint">Hier stehen bald eure Bestwerte.</p>';
@@ -305,7 +311,7 @@ function saveStats(finished) {
   st = replay(match);
   const rows = recordsFromMatch(match, st, finished);
   const mine = rows.filter((r) => r.pid);
-  if (mine.length) addHistory(mine);
+  if (mine.length) { addHistory(mine); requestPersist(); }
   match.saved = true; saveMatch();
 }
 
@@ -314,6 +320,7 @@ function saveStats(finished) {
 // =====================================================================
 let openPid = null;
 function renderPlayers() {
+  renderBackupBox();
   const ps = players();
   $('plist').innerHTML = ps.length ? ps.map((p) => { const s = summary(p.id); return `<button class="pcardbtn ${p.id === openPid ? 'on' : ''}" data-pid="${p.id}"><i class="av" style="background:${p.color}">${esc(p.name[0] || '?')}</i><b>${esc(p.name)}</b><span>${s.played ? `Ø ${fmt(s.avg, 2)} · ${s.played} Spiele` : 'noch keine Spiele'}</span></button>`; }).join('') : '<p class="hint">Noch keine Spieler. Leg oben deinen Account an.</p>';
   const p = openPid && player(openPid);
@@ -336,24 +343,15 @@ function renderPlayers() {
   $('pdRename').onclick = () => modal(`<h2>Umbenennen</h2><input id="rnName" maxlength="18" value="${esc(p.name)}"><div class="actions"><button class="ghost" id="rnNo">Abbrechen</button><button class="primary" id="rnOk">Speichern</button></div>`, () => {
     $('rnNo').onclick = closeModal; $('rnOk').onclick = () => { renamePlayer(p.id, $('rnName').value); closeModal(); renderPlayers(); };
   });
-  $('pdDel').onclick = () => modal(`<h2>${esc(p.name)} löschen?</h2><p>Der Account und alle seine gespeicherten Spiele und Trainings werden gelöscht. Das lässt sich nicht rückgängig machen.</p><div class="actions"><button class="ghost" id="dlNo">Abbrechen</button><button class="danger" id="dlOk">Endgültig löschen</button></div>`, () => {
-    $('dlNo').onclick = closeModal; $('dlOk').onclick = () => { deletePlayer(p.id); openPid = null; closeModal(); renderPlayers(); toast('Gelöscht'); };
+  $('pdDel').onclick = () => modal(`<h2>${esc(p.name)} löschen?</h2><p>Der Spieler kommt in den Papierkorb (unten auf dieser Seite). Seine Spiele und Trainings bleiben gespeichert und du kannst ihn jederzeit wiederherstellen.</p><div class="actions"><button class="ghost" id="dlNo">Abbrechen</button><button class="danger" id="dlOk">In den Papierkorb</button></div>`, () => {
+    $('dlNo').onclick = closeModal; $('dlOk').onclick = () => { deletePlayer(p.id); openPid = null; closeModal(); renderPlayers(); toast('In den Papierkorb gelegt'); };
   });
 }
 $('plist').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (!b) return; openPid = openPid === b.dataset.pid ? null : b.dataset.pid; renderPlayers(); if (openPid) $('pdetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 const create = () => { try { const p = createPlayer($('newName').value); $('newName').value = ''; openPid = p.id; renderPlayers(); toast(`${p.name} angelegt`); } catch (e) { toast(e.message); } };
 $('createBtn').onclick = create;
 $('newName').onkeydown = (e) => { if (e.key === 'Enter') create(); };
-$('bkExport').onclick = () => {
-  const data = exportAll();
-  try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' })); a.download = `dartapp-sicherung-${new Date().toISOString().slice(0, 10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
-  catch { navigator.clipboard?.writeText(data).then(() => toast('In Zwischenablage kopiert')); }
-};
-$('bkImport').onchange = async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  try { importAll(await f.text()); toast('Sicherung geladen'); setTimeout(() => location.reload(), 800); } catch (err) { toast('Laden fehlgeschlagen: ' + err.message); }
-  e.target.value = '';
-};
+initSafety({ $, esc, toast, modal, closeModal, refresh: () => { if (screen === 'players') renderPlayers(); else if (screen === 'home') renderDashboard(); } });
 
 // =====================================================================
 // TRAINING

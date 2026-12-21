@@ -32,6 +32,7 @@
 
 <!-- ============ START ============ -->
 <main id="home" class="screen">
+  <div id="backupBanner" class="banner hidden"></div>
   <section class="dashhero">
     <div>
       <h1>Game on.</h1>
@@ -125,8 +126,15 @@
   <section id="pdetail"></section>
   <section class="card backup">
     <h3>Sicherung</h3>
-    <p class="hint">Alle Spieler, Spiele und das Kamera-Modell als Datei sichern oder auf ein anderes Gerät übertragen.</p>
+    <p class="hint">Alle Spieler, Spiele und das Kamera-Modell als Datei sichern oder auf ein anderes Gerät übertragen. Beim Laden wird zusammengeführt: Was hier schon gespeichert ist, bleibt erhalten.</p>
     <div class="actions"><button id="bkExport" class="ghost">Sicherung herunterladen</button><label class="ghost filebtn">Sicherung laden<input type="file" id="bkImport" accept=".json,application/json"></label></div>
+    <p class="hint" id="bkInfo"></p>
+    <div id="bkUndo"></div>
+  </section>
+  <section class="card trash hidden" id="trashBox">
+    <h3>Papierkorb</h3>
+    <p class="hint">Gelöschte Spieler mit allen ihren Spielen. Hier holst du sie zurück.</p>
+    <div id="trashList"></div>
   </section>
 </main>
 
