@@ -572,8 +572,8 @@ body.tvremote .tvexit{display:none}
   .toast{bottom:calc(80px + var(--safe-b))}
   .startbar{bottom:calc(68px + var(--safe-b))}
   /* in a running game the whole screen belongs to the scoreboard and keypad */
-  body[data-screen=game] .mainnav,body[data-screen=tvScr] .mainnav,body[data-screen=remote] .mainnav{display:none}
-  body[data-screen=game],body[data-screen=tvScr],body[data-screen=remote]{padding-bottom:0}
+  body[data-screen=game] .mainnav,body[data-screen=party] .mainnav,body[data-screen=tvScr] .mainnav,body[data-screen=remote] .mainnav{display:none}
+  body[data-screen=game],body[data-screen=party],body[data-screen=tvScr],body[data-screen=remote]{padding-bottom:0}
 }
 body[data-screen=remote] .mainnav{display:none}
 /* start screen extras */
@@ -702,3 +702,67 @@ body[data-screen=remote] .mainnav{display:none}
 .h2h div{display:grid;justify-items:center;gap:4px}
 .h2h em{font-style:normal;color:var(--mute)}
 .h2h strong{font:800 56px var(--num)}
+/* ---------- game modes: setup + cricket / party screen ---------- */
+.party-mode .x01only{display:none!important}
+.gmodes{flex-wrap:wrap}
+#gmodeDesc{margin:8px 0 0}
+#party{display:flex;flex-direction:column;gap:10px}
+.ptop{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.ptop h2{font:800 34px var(--num);margin:0}
+.ptop span{color:var(--mute);font-size:17px}
+.ptop b{color:var(--gold);font:800 26px var(--num)}
+.pgrid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(320px,1fr);gap:12px;align-items:start}
+.crtab{width:100%;border-collapse:separate;border-spacing:4px;table-layout:fixed}
+.crtab th{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:8px 4px;font:700 18px var(--num)}
+.crtab th b{display:block;font:800 40px/1 var(--num);margin:4px 0}
+.crtab th small{color:var(--mute);font:500 12px Barlow}
+.crtab th.on{border-color:var(--red);background:#24161a}
+.crtab td{text-align:center;background:var(--panel);border-radius:10px;height:52px;font:800 32px var(--num)}
+.crtab td.num{background:var(--panel2);color:var(--gold);width:72px}
+.crtab td.mk.on{background:#24161a}
+.crtab tr.closed td{opacity:.35}
+.pcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pcards.n1{grid-template-columns:1fr}
+.pc{background:var(--panel);border:2px solid var(--line);border-radius:18px;padding:10px 14px;text-align:center}
+.pc.active{border-color:var(--red);background:#24161a}
+.pc.out{opacity:.4}
+.pcname{font:700 20px var(--num)}
+.pcbig{font:800 clamp(56px,9vw,110px)/1 var(--num);margin:4px 0}
+.pcsub{color:var(--mute)}
+.pcsub b{color:var(--red)}
+.pvisit{display:flex;align-items:center;gap:8px;margin-top:10px}
+.pvisit span{min-width:72px;height:48px;border:2px dashed var(--line);border-radius:12px;display:grid;place-items:center;font:800 24px var(--num)}
+.pvisit em{font-style:normal;color:var(--mute);margin-left:auto}
+.ppad{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:10px;display:grid;gap:8px}
+.pmult{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pmult button{min-height:58px;border-radius:14px;font:800 26px var(--num);background:var(--panel2);border:1px solid var(--line)}
+.pmult button[data-pm="2"].on{background:var(--green);color:#fff}
+.pmult button[data-pm="3"].on{background:var(--red);color:#fff}
+.pnums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.ppad.cr .pnums{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pnums button{min-height:56px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);font:800 24px var(--num)}
+.ppad.cr .pnums button{min-height:76px;font-size:32px}
+.pnums .bull{grid-column:span 5;background:#3d1416;border-color:var(--red)}
+.ppad.cr .pnums .bull{grid-column:span 3}
+.pbot{display:grid;grid-template-columns:1fr 1fr auto;gap:8px}
+.pbot button{min-height:56px;border-radius:14px;font:800 22px var(--num)}
+.ptable{margin:10px auto;border-collapse:collapse}
+.ptable td{padding:4px 12px;text-align:left}
+@media (max-width:760px){.pgrid{grid-template-columns:1fr}.crtab td{height:40px;font-size:24px}.crtab th b{font-size:30px}.pnums button{min-height:46px}.ppad.cr .pnums button{min-height:56px}}
+.crtab thead th:first-child{background:transparent;border:0}
+@media (max-width:640px){
+  #party{gap:6px;padding-top:6px}
+  .ptop h2{font-size:24px}
+  .crtab{border-spacing:3px}
+  .crtab th{padding:4px 2px;font-size:15px}
+  .crtab th b{font-size:24px;margin:2px 0}
+  .crtab td{height:32px;font-size:20px;border-radius:8px}
+  .crtab td.num{width:52px}
+  .pvisit{margin-top:4px}
+  .pvisit span{height:36px;min-width:54px;font-size:18px}
+  .pmult button{min-height:46px;font-size:20px}
+  .ppad{padding:6px;gap:6px}
+  .ppad.cr .pnums button{min-height:50px;font-size:26px}
+  .pbot button{min-height:46px;font-size:18px}
+  .pcbig{font-size:48px}
+}

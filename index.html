@@ -55,6 +55,9 @@
   </section>
 </main>
 
+<!-- ============ CRICKET / PARTY ============ -->
+<main id="party" class="screen hidden"></main>
+
 <!-- ============ STATISTIK ============ -->
 <main id="stats" class="screen hidden">
   <section class="hero"><h1>Statistik</h1><p class="sub">Average, Verlauf, Bestenliste und Rekorde aller Spieler auf diesem Gerät.</p></section>
@@ -92,7 +95,19 @@
       <div id="botPick" class="botpick hidden"><span class="hint">Stärke der KI</span><div class="chips" id="botChips"></div></div>
       <p class="lineup" id="lineup"></p>
     </fieldset>
-    <fieldset>
+    <fieldset class="wide">
+      <legend>Spielmodus</legend>
+      <div class="seg gmodes" id="gmodeSeg">
+        <label><input type="radio" name="gmode" value="x01" checked><span>X01</span></label>
+        <label><input type="radio" name="gmode" value="cricket"><span>Cricket</span></label>
+        <label><input type="radio" name="gmode" value="cutthroat"><span>Cut-Throat</span></label>
+        <label><input type="radio" name="gmode" value="shanghai"><span>Shanghai</span></label>
+        <label><input type="radio" name="gmode" value="halfit"><span>Half-It</span></label>
+        <label><input type="radio" name="gmode" value="killer"><span>Killer</span></label>
+      </div>
+      <p class="hint" id="gmodeDesc"></p>
+    </fieldset>
+    <fieldset class="x01only">
       <legend>Spiel</legend>
       <div class="seg" id="startSeg">
         <label><input type="radio" name="start" value="301"><span>301</span></label>
@@ -102,7 +117,7 @@
       </div>
       <input type="number" id="customStart" min="21" max="9999" value="1001" class="hidden" aria-label="Eigene Startpunktzahl">
     </fieldset>
-    <fieldset>
+    <fieldset class="x01only">
       <legend>Check-out</legend>
       <div class="seg">
         <label><input type="radio" name="out" value="double" checked><span>Double Out</span></label>
@@ -110,7 +125,7 @@
         <label><input type="radio" name="out" value="master"><span>Master Out</span></label>
       </div>
     </fieldset>
-    <fieldset>
+    <fieldset class="x01only">
       <legend>Check-in</legend>
       <div class="seg">
         <label><input type="radio" name="in" value="straight" checked><span>Straight In</span></label>
@@ -118,17 +133,17 @@
       </div>
     </fieldset>
     <fieldset class="row2">
-      <div class="stepper"><span>Legs (First to)</span><div><button type="button" data-step="legs:-1" aria-label="Weniger Legs">−</button><input type="number" id="legs" min="1" max="21" value="3" inputmode="numeric"><button type="button" data-step="legs:1" aria-label="Mehr Legs">+</button></div></div>
-      <div class="stepper"><span>Sets (0 = ohne)</span><div><button type="button" data-step="sets:-1" aria-label="Weniger Sets">−</button><input type="number" id="sets" min="0" max="13" value="0" inputmode="numeric"><button type="button" data-step="sets:1" aria-label="Mehr Sets">+</button></div></div>
+      <div class="stepper x01only"><span>Legs (First to)</span><div><button type="button" data-step="legs:-1" aria-label="Weniger Legs">−</button><input type="number" id="legs" min="1" max="21" value="3" inputmode="numeric"><button type="button" data-step="legs:1" aria-label="Mehr Legs">+</button></div></div>
+      <div class="stepper x01only"><span>Sets (0 = ohne)</span><div><button type="button" data-step="sets:-1" aria-label="Weniger Sets">−</button><input type="number" id="sets" min="0" max="13" value="0" inputmode="numeric"><button type="button" data-step="sets:1" aria-label="Mehr Sets">+</button></div></div>
       <div class="span2"><span class="hint">Wer beginnt?</span><div class="chips" id="starterChips"></div></div>
     </fieldset>
     <fieldset>
       <legend>Extras</legend>
       <label class="check"><input type="checkbox" id="optCaller" checked> Ansager (Sprachausgabe)</label>
-      <label class="check"><input type="checkbox" id="optAskDarts" checked> Beim Check-out fragen, wie viele Darts</label>
-        <label class="check"><input type="checkbox" id="optFx" checked> Effekte und Vibration (Bust, 180, Checkout)</label>
-      <label class="check"><input type="checkbox" id="optAuto"> Mit Kamera-Autoscore starten</label>
-      <label class="check"><input type="checkbox" id="optAutoConfirm" checked> Aufnahme automatisch bestätigen, wenn Darts gezogen werden</label>
+      <label class="check x01only"><input type="checkbox" id="optAskDarts" checked> Beim Check-out fragen, wie viele Darts</label>
+      <label class="check"><input type="checkbox" id="optFx" checked> Effekte und Vibration (Bust, 180, Checkout)</label>
+      <label class="check x01only"><input type="checkbox" id="optAuto"> Mit Kamera-Autoscore starten</label>
+      <label class="check x01only"><input type="checkbox" id="optAutoConfirm" checked> Aufnahme automatisch bestätigen, wenn Darts gezogen werden</label>
     </fieldset>
     <div class="startbar">
       <p id="setupSummary"></p>

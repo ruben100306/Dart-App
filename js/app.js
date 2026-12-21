@@ -11,6 +11,8 @@ import { initSafety, renderBackupBox, renderBackupBanner } from './safety.js';
 import { initTrainUI, renderTrainSetup } from './trainui.js';
 import { bestOf, beltHtml } from './training.js';
 import { saveVisits, deepStats, headToHead } from './stats.js';
+import { PARTY } from './party.js';
+import { initPartyUI, startParty, renderParty, partyActive, partyResults } from './partyui.js';
 
 // load players/stats (localStorage + IndexedDB) before anything renders
 await initStorage();
@@ -40,22 +42,23 @@ const learner = new Learner();
 const params = new URLSearchParams(location.search);
 
 // ---------- screens ----------
-const SCREENS = ['home', 'setupScr', 'players', 'train', 'stats', 'game', 'cams', 'model', 'remote', 'tvScr', 'onlineScr'];
+const SCREENS = ['home', 'setupScr', 'players', 'train', 'stats', 'game', 'party', 'cams', 'model', 'remote', 'tvScr', 'onlineScr'];
 let screen = 'home';
 const NAV = { home: 'navHome', players: 'navPlayers', train: 'navTrain', stats: 'navStats', cams: 'navMore', model: 'navMore' };
 function show(name) {
   screen = name;
   SCREENS.forEach((s) => $(s).classList.toggle('hidden', s !== name));
-  const navOn = NAV[name] || (name === 'setupScr' || name === 'game' ? 'navHome' : '');
+  const navOn = NAV[name] || (['setupScr', 'game', 'party'].includes(name) ? 'navHome' : '');
   document.querySelectorAll('.mainnav .nav').forEach((b) => b.classList.toggle('on', b.id === navOn));
   document.body.dataset.screen = name;
   // zooming is allowed everywhere except where taps must hit (game, TV, phone camera)
-  const vp = document.querySelector('meta[name=viewport]'), lock = ['game', 'tvScr', 'remote'].includes(name);
+  const vp = document.querySelector('meta[name=viewport]'), lock = ['game', 'party', 'tvScr', 'remote'].includes(name);
   if (vp) vp.content = 'width=device-width, initial-scale=1, viewport-fit=cover' + (lock ? ', maximum-scale=1, user-scalable=no' : '');
   closeMore();
   if (name === 'model') renderModel();
   if (name === 'cams') renderCams();
   if (name === 'game') { render(); keepAwake(); }
+  if (name === 'party') { renderParty(); keepAwake(); }
   if (name === 'home' || name === 'stats') renderDashboard();
   if (name === 'setupScr') renderSetup();
   if (name === 'players') renderPlayers();
@@ -136,7 +139,7 @@ function renderDashboard() {
   renderBackupBanner();
   if (screen === 'stats') setTimeout(renderDeep, 0);
   const ps = players();
-  $('dResume').classList.toggle('hidden', !(match && !st.over));
+  $('dResume').classList.toggle('hidden', !((match && !st.over) || partyActive()));
   const sel = $('dashPlayer');
   let pid = store.get('dashPid', ps[0]?.id || '');
   if (pid && !ps.some((p) => p.id === pid)) pid = ps[0]?.id || '';
@@ -188,6 +191,12 @@ function renderDeep() {
         <h3>Aufnahmen</h3>${[['60–99', d.dist.s60], ['100–139', d.dist.s100], ['140–179', d.dist.s140], ['180', d.dist.s180]].map(([l, n]) => `<div class="qrow"><span>${l}</span>${bar(n, d.dist.v)}<em>${n}</em><small>${pct(n, d.dist.v)}</small></div>`).join('')}</article>
       <article class="card"><h3>Quote pro Doppel</h3>${dbl.length ? dbl.map(([k, x]) => `<div class="qrow"><span>${k}</span>${bar(x.hits, x.tries)}<em>${pct(x.hits, x.tries)}</em><small>${x.hits}/${x.tries}</small></div>`).join('') : '<p class="hint">Braucht Eingabe Dart für Dart („Einzeldarts“) und mindestens 3 Würfe auf ein Doppel.</p>'}</article>
     </div>`;
+  const pr = partyResults().filter((r) => r.players.some((p) => p.pid === pid));
+  if (pr.length) {
+    const rows = Object.keys(PARTY).map((m) => { const g = pr.filter((r) => r.mode === m); if (!g.length) return ''; const me = g.map((r) => r.players.find((p) => p.pid === pid)); const wins = me.filter((p) => p.won).length;
+      const mp = me.filter((p) => p.mpr).map((p) => p.mpr); return `<div class="qrow"><span>${PARTY[m].name}</span><i class="qbar"><b style="width:${Math.round((wins / g.length) * 100)}%"></b></i><em>${wins}/${g.length}</em><small>${mp.length ? 'MPR ' + fmt(mp.reduce((a, b) => a + b, 0) / mp.length, 2) : 'Siege'}</small></div>`; }).join('');
+    $('deepBox').insertAdjacentHTML('beforeend', `<article class="card"><h3>Cricket und Party-Spiele</h3>${rows}</article>`);
+  }
   const others = players().filter((p) => p.id !== pid);
   const sel = $('h2hOpp'), keep = sel.value;
   sel.innerHTML = others.map((p) => `<option value="${p.id}" ${p.id === keep ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
@@ -200,7 +209,7 @@ $('deepRange').onchange = renderDeep;
 $('h2hOpp').onchange = renderDeep;
 $('dashPlayer').onchange = (e) => { store.set('dashPid', e.target.value); renderDashboard(); };
 $('dNew').onclick = () => show('setupScr');
-$('dResume').onclick = () => show('game');
+$('dResume').onclick = () => show(match && !st.over ? 'game' : 'party');
 $('dOnline').onclick = () => { slots = [slots?.[0] || defaultSlot(), { type: 'online' }]; show('setupScr'); };
 $('dTv').onclick = () => { closeMore(); openTvDialog(); };
 $('tvBtn').onclick = () => openTvDialog();
@@ -250,6 +259,7 @@ function renderSetup() {
   // starter chips
   if (starterSel >= slots.length) starterSel = 0;
   $('starterChips').innerHTML = slots.map((s, i) => `<button type="button" class="chip ${starterSel === i ? 'on' : ''}" data-st="${i}">${esc(slotName(s, i))}</button>`).join('') + (slots.length > 1 ? `<button type="button" class="chip ${starterSel === -1 ? 'on' : ''}" data-st="-1">Zufall</button>` : '');
+  if (!renderSetup.gm) { renderSetup.gm = true; const el = document.querySelector(`input[name=gmode][value="${store.get('gmode', 'x01')}"]`); if (el) el.checked = true; }
   const c = store.get('cfg', null);
   if (c && !renderSetup.done) {
     renderSetup.done = true;
@@ -260,13 +270,21 @@ function renderSetup() {
   }
   $('optCaller').checked = opts.caller; $('optAutoConfirm').checked = opts.autoConfirm; $('optAskDarts').checked = opts.askDarts !== false; $('optFx').checked = opts.fx !== false;
   $('customStart').classList.toggle('hidden', document.querySelector('input[name=start]:checked').value !== 'custom');
+  syncGmode();
   renderSummary();
+}
+const gmode = () => document.querySelector('input[name=gmode]:checked')?.value || 'x01';
+function syncGmode() {
+  const m = gmode();
+  $('setup').classList.toggle('party-mode', m !== 'x01');
+  $('gmodeDesc').textContent = m === 'x01' ? '301, 501, 701 oder eigene Startzahl mit Legs und Sets.' : PARTY[m].desc;
 }
 function renderSummary() {
   const sv = document.querySelector('input[name=start]:checked').value;
   const start = sv === 'custom' ? $('customStart').value : sv;
   const out = { double: 'Double Out', single: 'Single Out', master: 'Master Out' }[document.querySelector('input[name=out]:checked').value];
   const legs = +$('legs').value || 1, sets = +$('sets').value || 0;
+  if (gmode() !== 'x01') { $('setupSummary').innerHTML = `<b>${esc(PARTY[gmode()].name)}</b><br><span>${esc($('lineup').textContent)}</span>`; return; }
   $('setupSummary').innerHTML = `<b>${esc(start)}</b> · ${out} · ${sets ? `First to ${sets} Sets (je ${legs} Legs)` : `First to ${legs} Leg${legs > 1 ? 's' : ''}`}<br><span>${esc($('lineup').textContent)}</span>`;
 }
 $('meTiles').addEventListener('click', (e) => {
@@ -321,6 +339,7 @@ function askName(cb) {
 }
 $('setup').addEventListener('change', (e) => {
   if (e.target.name === 'start') $('customStart').classList.toggle('hidden', e.target.value !== 'custom');
+  if (e.target.name === 'gmode') { syncGmode(); store.set('gmode', e.target.value); }
   renderSummary();
 });
 $('setup').addEventListener('submit', (e) => {
@@ -333,6 +352,13 @@ $('setup').addEventListener('submit', (e) => {
   };
   opts = { caller: $('optCaller').checked, autoConfirm: $('optAutoConfirm').checked, askDarts: $('optAskDarts').checked, fx: $('optFx').checked };
   store.set('opts', opts);
+  if (gmode() !== 'x01') {
+    if (slots.some((x) => x.type === 'online')) return toast('Online geht bisher nur mit X01');
+    if (gmode() === 'killer' && slots.length < 2) return toast('Killer braucht mindestens 2 Spieler');
+    const sl = slots.filter((s) => s.type !== 'profile' || player(s.pid));
+    store.set('slots', sl);
+    return startParty(gmode(), sl.map((s, i) => ({ name: slotName(s, i), pid: s.type === 'profile' ? s.pid : null, bot: s.type === 'bot' ? s.level : null })), starterSel);
+  }
   if ($('optAuto').checked) mode = 'auto';
   if (slots.some((x) => x.type === 'online')) return startOnlineHost(cfg, slots[0]);
   startMatch(cfg, slots);
@@ -409,6 +435,7 @@ initSafety({ $, esc, toast, modal, closeModal, refresh: () => { if (screen === '
 // =====================================================================
 // TRAINING
 // =====================================================================
+initPartyUI({ $, esc, store, say, keepAwake, modal, closeModal, toast, show: (n) => show(n), screen: () => screen });
 initTrainUI({ $, esc, fmtDate, store, say, keepAwake, modal, closeModal, toast,
   startBotMatch: (level, pid) => startMatch({ start: 501, out: 'double', in: 'straight', legs: 3, sets: 0, starter: 0 }, [pid && player(pid) ? { type: 'profile', pid } : { type: 'guest', name: 'Spieler 1' }, { type: 'bot', level }]) });
 

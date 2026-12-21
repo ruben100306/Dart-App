@@ -1,0 +1,22 @@
+// Rules test for Cricket, Cut-Throat, Shanghai, Half-It, Killer. Run: node tests/party-test.mjs
+import { newParty, replayParty } from '../js/party.js';
+const ok = (c, m) => { if (!c) { console.error('FAIL', m); process.exit(1); } console.log('ok  ', m); };
+const P2 = [{ name: 'A' }, { name: 'B' }];
+const T = (n) => ({ m: 3, n }), S = (n) => ({ m: 1, n }), D = (n) => ({ m: 2, n }), M = { m: 0, n: 0 };
+let g = newParty('cricket', P2, 0);
+g.darts = [T(20), T(20), S(20)]; let s = replayParty(g);
+ok(s.P[0].marks[20] === 3 && s.P[0].score === 80 && s.cur === 1, 'cricket: close 20, extra marks score while B is open');
+g.darts.push(T(20), M, M, T(20)); s = replayParty(g);
+ok(s.P[0].score === 80, 'cricket: no points once both closed');
+g = newParty('cutthroat', P2, 0); g.darts = [T(19), T(19)]; s = replayParty(g);
+ok(s.P[1].score === 57 && s.P[0].score === 0, 'cut-throat: points go to the opponent');
+g = newParty('shanghai', P2, 0); g.darts = [S(1), D(1), T(1)]; s = replayParty(g);
+ok(s.over && s.winner === 0, 'shanghai: S+D+T in one visit wins');
+g = newParty('halfit', P2, 0); g.darts = [M, M, M]; s = replayParty(g);
+ok(s.P[0].score === 20, 'half-it: no hit halves 40 to 20');
+g = newParty('halfit', P2, 0); g.darts = [S(15), M, M]; s = replayParty(g);
+ok(s.P[0].score === 55, 'half-it: hit adds points');
+g = newParty('killer', P2, 0); g.nums = [5, 9];
+g.darts = [D(5), D(9), D(9), M, M, M, D(9)]; s = replayParty(g);
+ok(s.P[0].killer && s.over && s.winner === 0 && s.P[1].out, 'killer: own double makes killer, 3 hits eliminate');
+console.log('party ok');
