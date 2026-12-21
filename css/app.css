@@ -647,3 +647,47 @@ body[data-screen=remote] .mainnav{display:none}
 .favsel{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px;margin-left:auto}
 .favsel select{min-height:40px}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+/* ---------- training: today, paths, library ---------- */
+#trainSetup .row{align-items:center;gap:12px;flex-wrap:wrap}
+#trainBelt{display:flex;align-items:center;gap:8px}
+.tsec{margin:18px 0}
+.tsec>h2,.todayhead h2{font:800 28px var(--num);margin:0 0 4px}
+.todayhead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.today{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;margin-top:8px}
+.todo{display:grid;gap:4px;text-align:left;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--red);border-radius:14px;padding:12px 14px;min-height:72px}
+.todo b{font:700 20px var(--num)}
+.todo small{color:var(--mute)}
+.todo.done{border-left-color:var(--green);opacity:.75}
+.tpaths{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:8px}
+.tpath{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px 16px;display:grid;gap:6px;align-content:start}
+.tpath.fin{border-color:var(--green)}
+.tphead{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.tphead h3{font:800 24px var(--num);margin:0}
+.tpath p{margin:0}
+.tpath .tprog{margin:4px 0}
+.tpath .tprog i{background:var(--green)}
+.tnext{font-size:15px}
+.tstages{margin:4px 0 0;padding-left:22px;display:grid;gap:3px;color:var(--mute);font-size:14px}
+.tstages li.ok{color:#6fe3a0}
+.tstages li.now{color:var(--ink);font-weight:700}
+.skillh{font:700 18px var(--num);color:var(--mute);text-transform:uppercase;letter-spacing:1px;margin:14px 0 0}
+.tbest{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--mute);font-size:14px}
+.tbest b{color:var(--gold);font-size:18px}
+.belt{display:inline-block;padding:4px 12px;border-radius:99px;font-weight:800;font-size:14px;border:1px solid #ffffff33}
+.belt.sm{padding:1px 8px;font-size:12px}
+/* training run */
+.trainhead h2 small{font-size:.6em;color:var(--mute)}
+.tpart{color:var(--gold);font-weight:700;margin:4px 0 0}
+.tbig.sm{font-size:clamp(70px,16vw,130px)}
+.tvisit{display:flex;gap:8px;justify-content:center;margin:6px 0}
+.tvisit span{min-width:64px;height:44px;border:2px dashed var(--line);border-radius:12px;display:grid;place-items:center;font:800 22px var(--num)}
+.tbtns.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.tb.hit.d{background:#13361f;border:1px solid var(--green);color:#bff0d2}
+.tb.hit.t{background:#3d1416;border:1px solid var(--red);color:#ffd0d0}
+.tkeys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:520px;margin:10px auto}
+.tkeys button,.tquick button{min-height:62px;border-radius:14px;background:var(--panel2);border:1px solid var(--line);font:700 30px var(--num)}
+.tkeys .ok{background:var(--green);color:#fff}
+.tquick{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:520px;margin:0 auto}
+.tquick button{min-height:46px;min-width:64px;font-size:22px}
+.terr{color:#ffb3b3;font-weight:700;text-align:center}
+@media (max-width:640px){.tb{min-height:76px;font-size:24px}.tbtns.four{grid-template-columns:1fr 1fr}}

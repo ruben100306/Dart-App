@@ -151,10 +151,12 @@
 
 <!-- ============ TRAINING ============ -->
 <main id="train" class="screen hidden">
-  <section class="hero"><h1>Training</h1><p class="sub">Gezielt üben, Ergebnisse landen im Spieler-Account.</p></section>
+  <section class="hero"><h1>Training</h1><p class="sub">Einstufen, täglich gezielt üben und Pfade Stufe für Stufe freispielen. Alles landet im Spieler-Account.</p></section>
   <div id="trainSetup">
-    <div class="row"><label class="lbl">Spieler <select id="trainPlayer"></select></label></div>
-    <div class="tmodes" id="tmodes"></div>
+    <div class="row"><label class="lbl">Spieler <select id="trainPlayer"></select></label><div id="trainBelt"></div></div>
+    <section class="tsec" id="trainToday"></section>
+    <section class="tsec"><h2>Trainingspfade</h2><p class="hint">Geführte Programme: Jede Stufe hat ein Ziel und schaltet die nächste frei.</p><div class="tpaths" id="trainPaths"></div></section>
+    <section class="tsec"><h2>Alle Übungen</h2><div id="tmodes"></div></section>
     <div id="trainBest"></div>
   </div>
   <div id="trainRun" class="trainrun hidden"></div>

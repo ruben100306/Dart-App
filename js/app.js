@@ -8,7 +8,8 @@ import { pairCode, newPairCode, remoteUrl, PairHost, PairClient, TvClient, Onlin
 import { players, player, createPlayer, renamePlayer, setPlayerFav, deletePlayer, history, activeHistory, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG } from './profiles.js';
 import { initStorage, setRaw, requestPersist } from './storage.js';
 import { initSafety, renderBackupBox, renderBackupBanner } from './safety.js';
-import { MODES as TMODES, startTraining } from './training.js';
+import { initTrainUI, renderTrainSetup } from './trainui.js';
+import { bestOf, beltHtml } from './training.js';
 
 // load players/stats (localStorage + IndexedDB) before anything renders
 await initStorage();
@@ -346,7 +347,7 @@ function renderPlayers() {
   const tr = trainings().filter((t) => t.pid === p.id);
   const bestT = (m, better) => { const r = tr.filter((t) => t.mode === m); return r.length ? r.reduce((a, b) => (better(b.score, a.score) ? b : a)).score : null; };
   const atc = bestT('atc', (a, b) => a < b), bobs = bestT('bobs', (a, b) => a > b), co = bestT('co', (a, b) => a > b);
-  $('pdetail').innerHTML = `<div class="pdhead"><i class="av big" style="background:${p.color}">${esc(p.name[0])}</i><h2>${esc(p.name)}</h2>
+  $('pdetail').innerHTML = `<div class="pdhead"><i class="av big" style="background:${p.color}">${esc(p.name[0])}</i><h2>${esc(p.name)} ${(() => { const j = bestOf(trainings().filter((t) => t.pid === p.id), 'jdc'); return j ? beltHtml(j.score) : ''; })()}</h2>
     <label class="favsel">Lieblingsdoppel <select id="pdFav">${[['', 'automatisch'], ...[20, 16, 8, 18, 12, 10, 4, 6, 14, 2, 3, 5, 7, 9, 11, 13, 15, 17, 19, 1].map((n) => [n, 'D' + n]), [25, 'Bull']].map(([v, t]) => `<option value="${v}" ${String(p.fav || '') === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <button class="ghost" id="pdRename">Umbenennen</button><button class="danger" id="pdDel">Löschen</button></div>
     <div class="kpis">${kpiHtml(s)}</div>
@@ -375,38 +376,8 @@ initSafety({ $, esc, toast, modal, closeModal, refresh: () => { if (screen === '
 // =====================================================================
 // TRAINING
 // =====================================================================
-let tMode = 'atc';
-function renderTrainSetup() {
-  $('trainRun').classList.add('hidden'); $('trainSetup').classList.remove('hidden');
-  const ps = players(), cur = store.get('trainPid', store.get('dashPid', ''));
-  $('trainPlayer').innerHTML = ps.map((p) => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${esc(p.name)}</option>`).join('') + '<option value="">Gast</option>';
-  $('tmodes').innerHTML = TMODES.map((m) => `<article class="tmode ${m.id === tMode ? 'on' : ''}" data-m="${m.id}"><h3>${esc(m.name)}</h3><p>${esc(m.desc)}</p>
-    ${m.id === 'atc' ? `<div class="seg small"><label><input type="radio" name="atcRing" value="S" checked><span>Alle Felder</span></label><label><input type="radio" name="atcRing" value="D"><span>Doubles</span></label><label><input type="radio" name="atcRing" value="T"><span>Triples</span></label></div>` : ''}
-    ${m.id === 'co' ? `<div class="seg small"><label><input type="radio" name="coRange" value="2-40" checked><span>2–40</span></label><label><input type="radio" name="coRange" value="41-100"><span>41–100</span></label><label><input type="radio" name="coRange" value="101-170"><span>101–170</span></label><label><input type="radio" name="coRange" value="2-170"><span>Alle</span></label></div>` : ''}
-    <button class="primary" data-start="${m.id}">Starten</button></article>`).join('');
-  const pid = $('trainPlayer').value, tr = trainings().filter((t) => t.pid === pid).slice(-8).reverse();
-  $('trainBest').innerHTML = tr.length ? `<article class="card"><h3>Letzte Trainings</h3><div class="rlist">${tr.map((t) => `<div class="ritem"><span class="res o">T</span><div><b>${esc(TMODES.find((m) => m.id === t.mode)?.name || t.mode)}</b><small>${fmtDate(t.date)} · ${esc(t.text)}</small></div></div>`).join('')}</div></article>` : '';
-}
-$('trainPlayer').onchange = (e) => { store.set('trainPid', e.target.value); renderTrainSetup(); };
-$('tmodes').onclick = (e) => {
-  const b = e.target.closest('[data-start]'); if (!b) return;
-  const m = b.dataset.start, pid = $('trainPlayer').value;
-  const o = { playerName: pid ? player(pid)?.name : 'Gast' };
-  if (m === 'atc') o.ring = document.querySelector('input[name=atcRing]:checked').value;
-  if (m === 'co') o.range = document.querySelector('input[name=coRange]:checked').value.split('-').map(Number);
-  $('trainSetup').classList.add('hidden'); $('trainRun').classList.remove('hidden');
-  keepAwake();
-  startTraining(m, o, {
-    root: $('trainRun'), say,
-    onDone: (r) => {
-      if (pid) addTraining({ pid, name: o.playerName, mode: m, score: r.score, text: r.text, date: Date.now() });
-      modal(`<div class="winner"><h2>Training fertig</h2><div class="big">${esc(r.text.split(' · ')[0])}</div><p>${esc(r.text)}</p></div><div class="actions"><button class="ghost" id="trBack">Übersicht</button><button class="primary" id="trAgain">Nochmal</button></div>`, () => {
-        $('trBack').onclick = () => { closeModal(); renderTrainSetup(); };
-        $('trAgain').onclick = () => { closeModal(); b.click(); };
-      });
-    },
-  });
-};
+initTrainUI({ $, esc, fmtDate, store, say, keepAwake, modal, closeModal, toast,
+  startBotMatch: (level, pid) => startMatch({ start: 501, out: 'double', in: 'straight', legs: 3, sets: 0, starter: 0 }, [pid && player(pid) ? { type: 'profile', pid } : { type: 'guest', name: 'Spieler 1' }, { type: 'bot', level }]) });
 
 // =====================================================================
 // GAME
