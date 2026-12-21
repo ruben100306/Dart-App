@@ -1638,4 +1638,20 @@ else {
   addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
   (async () => { for (let i = 0; i < 50 && typeof Peer === 'undefined'; i++) await sleep(100); if (!host && typeof Peer !== 'undefined') startHost(); })();
 }
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Service worker + "new version" hint (a running game is saved, so reloading is safe)
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    const hadController = !!navigator.serviceWorker.controller;
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => {
+        if (w.state === 'activated' && hadController) {
+          const t = $('toast'); t.innerHTML = 'Neue Version geladen <button class="linkbtn" id="swReload">Neu laden</button>'; t.classList.add('show');
+          $('swReload').onclick = () => location.reload();
+          clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 15000);
+        }
+      });
+    });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+}

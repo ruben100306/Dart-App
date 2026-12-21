@@ -3,10 +3,17 @@
 Dart-Scorer als Web-App (läuft im Browser auf Tablet, Handy und PC, auch als installierte App).
 
 ## Funktionen
+- Spielmodi: X01, Cricket, Cut-Throat, Shanghai, Half-It, Killer (alle auch gegen die KI)
+- Training mit Struktur: 11 Übungen nach Fähigkeit, JDC Challenge als Einstufung (Gürtel Weiß bis Schwarz),
+  Tagesplan „Heute trainieren“ mit Serie, 4 Trainingspfade (Einsteiger, Doppel, Checkout, Liga) mit Stufen
+- Statistik-Seite: Checkout-Quote nach Restbereich, Quote pro Doppel, Aufnahme-Verteilung, Kopf an Kopf, Zeitraum
+- Datensicherheit: Daten zusätzlich in IndexedDB, Warnung bei vollem Speicher, Papierkorb statt Löschen,
+  Sicherung wird beim Laden zusammengeführt und lässt sich rückgängig machen, Erinnerung ans Sichern
+- Bedienung: Tab-Leiste (auf dem Handy unten), Handy-Spielansicht ohne Scrollen, Effekte bei Bust/180/Checkout,
+  Lieblingsdoppel pro Spieler für die Checkout-Wege, Schriften lokal (offline, keine Anfrage an Google)
 - Dashboard mit Average, Verlauf, Bestenliste, Rekorden und Heatmap
 - Spieler-Accounts (lokal gespeichert) mit Spielhistorie, Heatmap und Sicherung als Datei
 - 1 bis 4 Spieler: Solo, gegen Freunde, gegen KI-Bots, Gäste ohne Account
-- Training: Around the Clock, Bob's 27, Checkout-Training
 - Spielverlauf (Scoresheet) im Spiel
 - X01: 301, 501, 701 oder eigene Startzahl, Double/Single/Master Out, Double In, Legs und Sets
 - 1-gegen-1-Ansicht mit riesigen Restpunkten, aktiver Spieler rot markiert
@@ -30,5 +37,7 @@ Die Kopplung Handy ↔ Tablet nutzt den kostenlosen PeerJS-Vermittlungsserver nu
 das Video läuft direkt zwischen den Geräten. Beide Geräte am besten im selben WLAN.
 
 ## Tests
+`node tests/storage-test.mjs` prüft, dass alte Daten gelesen werden und Papierkorb, Sicherung und Import nichts verlieren.
+`node tests/party-test.mjs` prüft die Regeln von Cricket, Cut-Throat, Shanghai, Half-It und Killer.
 `node tests/sim.mjs` prüft Spiel-Logik und Checkouts und kalibriert den Bot.
 `tests/vision-test.html` (über einen lokalen Server öffnen) testet die Treffererkennung mit synthetischen Bildern.
