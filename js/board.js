@@ -80,3 +80,33 @@ export function svgPointToBoard(svg, clientX, clientY) {
   const p = pt.matrixTransform(svg.getScreenCTM().inverse());
   return { x: p.x, y: -p.y };
 }
+
+// Probabilities of the segments around a position with uncertainty sigma (mm): [{t, p}] best first
+export function segmentOdds(x, y, sigma) {
+  const m = new Map();
+  let tot = 0;
+  for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
+    const w = Math.exp(-(i * i + j * j) / 4.5);
+    const t = segmentAt(x + (i * sigma) / 1.5, y + (j * sigma) / 1.5), k = label(t);
+    const e = m.get(k) || { t, p: 0 }; e.p += w; m.set(k, e); tot += w;
+  }
+  return [...m.values()].map((e) => ({ t: e.t, p: e.p / tot })).sort((a, b) => b.p - a.p);
+}
+// The point of segment t nearest to p (used as the "true" position when only the segment is known)
+export function nearestInSegment(p, t) {
+  const k = label(t);
+  if (p && label(segmentAt(p.x, p.y)) === k) return { x: p.x, y: p.y };
+  if (p) for (let r = 1; r <= 80; r += 1) {
+    const n = Math.max(8, Math.round(r * 1.5));
+    let best = null;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * 2 * Math.PI, q = { x: p.x + r * Math.cos(a), y: p.y + r * Math.sin(a) };
+      if (label(segmentAt(q.x, q.y)) === k) { best = q; break; }
+    }
+    if (best) { // step 1.5 mm inside so the sample is clearly in the segment
+      const dx = best.x - p.x, dy = best.y - p.y, l = Math.hypot(dx, dy) || 1, q = { x: best.x + (dx / l) * 1.5, y: best.y + (dy / l) * 1.5 };
+      return label(segmentAt(q.x, q.y)) === k ? q : best;
+    }
+  }
+  return aimPoint(t);
+}

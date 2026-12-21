@@ -1,8 +1,8 @@
-import { boardSVG, svgPointToBoard, segmentAt, label, val, MISS, R, ORDER } from './board.js';
+import { boardSVG, svgPointToBoard, segmentAt, label, val, MISS, R, ORDER, segmentOdds, nearestInSegment, parseLabel } from './board.js';
 import { checkouts, minDarts } from './checkout.js';
 import { newMatch, replay, addVisit, undo, visitFromDarts, visitFromTotal, avg, avgF9, legAvg, setAvg } from './game.js';
 import { LEVELS, levelById, botDart } from './bot.js';
-import { Detector, calibrationMatrices, apply, CAL_TARGETS, autoCalibrate } from './vision.js';
+import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration } from './vision.js';
 import { Learner } from './learn.js';
 import { pairCode, newPairCode, remoteUrl, PairHost, PairClient, TvClient, OnlineHost, OnlineGuest, onlineCode } from './pair.js';
 import { players, player, createPlayer, renamePlayer, deletePlayer, history, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG, exportAll, importAll } from './profiles.js';
@@ -452,13 +452,16 @@ function renderSlots(tv) {
   if (isRemoteTurn() && list.length) tv = visitFromDarts(st, remoteTurn);
   for (let i = 0; i < 3; i++) {
     const d = list[i];
-    if (d) h += `<button class="slot f ${d.source === 'cam' ? 'cam' : ''} ${d.corrected ? 'fixed' : ''}" data-i="${i}">${label(d.throw)}</button>`;
+    if (d?.alts) h += `<div class="slot f unsure" data-i="${i}"><span>Unsicher</span><div>${d.alts.map((t, k) => `<button data-alt="${k}" data-i="${i}">${label(t)}</button>`).join('')}</div></div>`;
+    else if (d) h += `<button class="slot f ${d.source === 'cam' ? 'cam' : ''} ${d.corrected ? 'fixed' : ''}" data-i="${i}">${label(d.throw)}</button>`;
     else h += `<div class="slot"></div>`;
   }
   if (tv) h += `<div class="slot total">${tv.bust ? 'BUST' : tv.total}</div>`;
   $('slots').innerHTML = h;
 }
 $('slots').onclick = async (e) => {
+  const alt = e.target.closest('[data-alt]');
+  if (alt && !isBotTurn()) { const d = turn[+alt.dataset.i]; if (d) { pickAlt(d, +alt.dataset.alt); afterDart(); } return; }
   const b = e.target.closest('.slot.f'); if (!b || isBotTurn()) return;
   const i = +b.dataset.i, d = turn[i];
   const r = await openPicker({ pos: d.pos, title: `Dart ${i + 1} korrigieren`, allowDelete: true });
@@ -466,6 +469,7 @@ $('slots').onclick = async (e) => {
   if (r.action === 'delete') { if (d.obs) learner.phantom(d.obs.map((o) => o.cam)); turn.splice(i, 1); }
   else if (r.action === 'miss') { d.throw = { ...MISS }; d.noLearn = true; d.corrected = true; }
   else { d.throw = r.throw; d.pos = r.pos; d.corrected = true; }
+  delete d.alts;
   syncSensitivity();
   afterDart();
 };
@@ -711,6 +715,12 @@ function showWinner() {
   });
 }
 
+// an unsure dart: the player picks which of the two fields it really is (the model learns from it)
+function pickAlt(d, k) {
+  const t = d.alts[k];
+  if (k !== 0) d.pos = nearestInSegment(d.pos, t);
+  d.throw = t; d.corrected = true; delete d.alts;
+}
 // ----- board picker (manual board input & autoscore correction) -----
 function openPicker({ pos, title = 'Treffer', allowDelete = false } = {}) {
   return new Promise((res) => {
@@ -749,7 +759,7 @@ const cams = {
 };
 for (const c of Object.values(cams)) {
   const pts = store.get('cal.' + c.id, null);
-  if (pts) { c.cal = calibrationMatrices(pts); c.calPts = pts; c.det.setCalibration(c.cal); }
+  if (pts) { c.cal = calibrationMatrices(pts); c.calPts = pts; c.calScore = store.get('calq.' + c.id, null); c.det.setCalibration(c.cal); }
 }
 syncSensitivity();
 function syncSensitivity() {
@@ -779,7 +789,7 @@ async function startLocal() {
     c.video.srcObject = c.stream; await c.video.play().catch(() => {});
     setCamStatus(c, c.cal ? 'läuft · kalibriert' : 'läuft · bitte kalibrieren', c.cal ? 'ok' : '');
     c.det.resetReference();
-    listCams(); ensureDetecting(); renderCamStrip(); refreshTvStreams();
+    listCams(); ensureDetecting(); renderCamStrip(); refreshTvStreams(); autoSetupCam(c);
   } catch (e) { setCamStatus(c, 'Kein Zugriff: ' + e.name, 'err'); }
 }
 function stopLocal() { const c = cams.local; c.stream?.getTracks().forEach((t) => t.stop()); c.stream = null; c.video.srcObject = null; setCamStatus(c, 'aus'); renderCamStrip(); }
@@ -806,7 +816,7 @@ function startHost() {
       const c = cams.remote; c.stream = s; c.video.srcObject = s; await c.video.play().catch(() => {});
       $('qrBox').classList.add('hidden'); c.det.resetReference();
       setCamStatus(c, c.cal ? 'verbunden · kalibriert' : 'verbunden · bitte kalibrieren', c.cal ? 'ok' : '');
-      toast('Handy-Kamera verbunden'); ensureDetecting(); renderCamStrip(); refreshTvStreams();
+      toast('Handy-Kamera verbunden'); ensureDetecting(); renderCamStrip(); refreshTvStreams(); autoSetupCam(c);
     },
     onClose: () => { const c = cams.remote; c.stream = null; c.video.srcObject = null; $('qrBox').classList.remove('hidden'); setCamStatus(c, 'getrennt · wartet'); renderCamStrip(); },
     onStatus: (k, msg) => { if (!cams.remote.stream || k === 'connected') setCamStatus(cams.remote, msg, k === 'error' ? 'err' : k === 'connected' ? 'ok' : ''); },
@@ -859,25 +869,30 @@ function calibrate(c) {
       if (drag < 0 && pts.length < 4) { pts.push(p); drag = pts.length - 1; }
       cv.setPointerCapture(e.pointerId); draw();
     });
-    cv.addEventListener('pointermove', (e) => { if (drag < 0) return; pts[drag] = pos(e); draw(); });
+    cv.addEventListener('pointermove', (e) => { if (drag < 0) return; pts[drag] = pos(e); score = null; draw(); });
     cv.addEventListener('pointerup', () => (drag = -1));
-    let autoMsg = '';
+    let autoMsg = '', score = null;
     const runAuto = () => {
-      snap();
-      const r = autoCalibrate(frame);
-      if (r.error) { autoMsg = r.error; toast(r.error, 3500); }
-      else { pts = r.points; autoMsg = 'Board erkannt. Liegt das gelbe Gitter auf den Ringen? Dann Speichern. Sonst Punkte verschieben.'; }
-      draw();
+      snap(); autoMsg = 'Suche die Scheibe …'; draw();
+      setTimeout(() => {
+        const r = findBoard(frame);
+        if (r.error) { autoMsg = r.error + ' Du kannst die 4 Punkte auch grob antippen, die App justiert sie dann selbst.'; toast(r.error, 3500); }
+        else { pts = r.points; score = r.score; autoMsg = `Scheibe erkannt (Passgenauigkeit ${Math.round(r.score * 100)} %). Liegt das gelbe Gitter auf den Drähten? Dann Speichern.`; }
+        draw();
+      }, 30);
     };
     $('calAuto').onclick = runAuto;
     $('calSnap').onclick = () => { snap(); draw(); };
-    $('calReset').onclick = () => { pts = []; autoMsg = ''; draw(); };
+    $('calReset').onclick = () => { pts = []; autoMsg = ''; score = null; draw(); };
     if (!pts.length) setTimeout(runAuto, 50);
     $('calCancel').onclick = closeModal;
     $('calSave').onclick = () => {
-      const m = calibrationMatrices(pts);
-      if (!m) { toast('Punkte ungültig'); return; }
-      c.cal = m; c.calPts = pts; c.det.setCalibration(m); store.set('cal.' + c.id, pts);
+      // hand-set points only need to be rough: the board model snaps them onto the real wires
+      if (score == null) {
+        const r = refineCalibration(frame, pts, { dense: true, levels: [6, 3, 1.5, 1] });
+        if (!r.error && r.score > 0.5 && r.shift < 40) { pts = r.points; score = r.score; }
+      }
+      if (!applyCal(c, pts, score ?? 0.6, true)) { toast('Punkte ungültig'); return; }
       setCamStatus(c, 'läuft · kalibriert', 'ok'); closeModal(); toast(`${c.name} kalibriert`); ensureDetecting(); renderCamStrip();
     };
     draw();
@@ -939,6 +954,55 @@ function drawStrip() {
   });
 }
 
+// --- continuous calibration: the board is re-found all the time, so a bumped tablet or phone is no problem ---
+function applyCal(c, pts, score, resetRef = true) {
+  const m = calibrationMatrices(pts);
+  if (!m) return false;
+  c.cal = m; c.calPts = pts; store.set('cal.' + c.id, pts);
+  if (score != null) { c.calScore = score; store.set('calq.' + c.id, +score.toFixed(3)); }
+  c.det.updateCalibration(m, resetRef); c.lost = 0;
+  return true;
+}
+// why: 'idle' (regular check), 'clear' (big change: darts pulled or camera moved), 'start'
+function trackCam(c, why) {
+  if (!c.stream || !c.calPts || !c.video.videoWidth) return { ok: false };
+  c.lastTrack = Date.now();
+  const r = refineCalibration(c.video, c.calPts, { search: why === 'idle' ? 0.1 : 0.35, levels: why === 'idle' ? [6, 3, 1.5] : [10, 6, 3, 1.5] });
+  const base = c.calScore || 0.7;
+  if (!r.error && r.score > Math.max(0.42, base * 0.72)) {
+    c.lost = 0; c.track = { t: Date.now(), score: r.score, shift: r.shift };
+    if (r.shift > 0.7) applyCal(c, r.points, null, r.shift > 1.5);
+    return { ok: true, moved: r.shift > 4, shift: r.shift };
+  }
+  if (why === 'idle' && (c.lost || 0) < 1) { c.lost = (c.lost || 0) + 1; return { ok: false }; } // could be a hand in front: check again later
+  const f = findBoard(c.video);
+  if (!f.error) {
+    applyCal(c, f.points, f.score, true); c.track = { t: Date.now(), score: f.score, shift: 99 };
+    toast(`${c.name}: Scheibe neu gefunden und automatisch kalibriert`);
+    return { ok: true, moved: true, found: true };
+  }
+  c.lost = (c.lost || 0) + 1;
+  if (c.lost === 2) { toast(`${c.name} findet die Scheibe nicht mehr. Kamera ausrichten oder neu kalibrieren.`, 4000); setCamStatus(c, 'Scheibe nicht gefunden · bitte ausrichten oder kalibrieren', 'err'); }
+  return { ok: false };
+}
+// after the camera starts: check the saved calibration or find the board automatically
+function autoSetupCam(c, tries = 0) {
+  if (!c.stream) return;
+  if (!c.video.videoWidth || c.video.readyState < 2) { if (tries < 30) setTimeout(() => autoSetupCam(c, tries + 1), 300); return; }
+  setCamStatus(c, 'sucht die Scheibe …');
+  setTimeout(() => {
+    if (c.calPts) {
+      const r = trackCam(c, 'start');
+      setCamStatus(c, r.ok ? (r.moved ? 'läuft · Kalibrierung automatisch angepasst' : 'läuft · kalibriert') : 'Scheibe nicht gefunden · bitte kalibrieren', r.ok ? 'ok' : 'err');
+    } else {
+      const f = findBoard(c.video);
+      if (!f.error) { applyCal(c, f.points, f.score, true); setCamStatus(c, 'läuft · automatisch kalibriert', 'ok'); toast(`${c.name}: Scheibe automatisch erkannt`); }
+      else setCamStatus(c, 'Scheibe nicht automatisch gefunden · tippe „Kalibrieren“', 'err');
+    }
+    renderCamStrip(); ensureDetecting();
+  }, 600);
+}
+
 // --- detection loop ---
 let loop = null, group = null, lastCommit = 0, lastMotion = 0, wasAuto = false;
 function ensureDetecting() {
@@ -949,27 +1013,36 @@ function resetCams() { for (const c of Object.values(cams)) c.det.resetReference
 function tick() {
   const act = activeCams();
   const onCams = screen === 'cams';
-  const autoOn = screen === 'game' && mode === 'auto' && match && !st.over && !isBotTurn() && $('modal').classList.contains('hidden');
+  const trainOn = aiOn();
+  const autoOn = trainOn || (screen === 'game' && mode === 'auto' && match && !st.over && !isBotTurn() && $('modal').classList.contains('hidden'));
   if (onCams) for (const c of Object.values(cams)) drawOverlay(c);
   if (screen === 'game' && mode === 'auto') drawStrip();
+  if (screen === 'model') drawAiCams();
   if (autoOn && !wasAuto) resetCams();
   wasAuto = autoOn;
   if (!act.length || (!onCams && !autoOn)) { if (!act.length) { clearInterval(loop); loop = null; } return; }
+  let tracked = false;
   for (const c of act) {
     const ev = c.det.process(c.video);
+    // regular re-check of the calibration while the scene is calm (one camera per tick)
+    if (!ev && !tracked && !group && c.det.stable >= 6 && c.det.state === 'idle' && Date.now() - (c.lastTrack || 0) > 4000) { tracked = true; trackCam(c, 'idle'); }
     if (onCams && c.det.debug) $('camDebug').textContent = act.map((x) => `${x.name}: Bewegung ${(x.det.debug?.motion * 100 || 0).toFixed(2)}% · Änderung ${(x.det.debug?.change * 100 || 0).toFixed(2)}%`).join('  |  ');
     if (!ev) continue;
     if (ev.type === 'dart') {
       if (onCams) { c.hits.push({ x: ev.x, y: ev.y, t: Date.now() }); continue; }
       onCamDart(c, ev);
     } else if (ev.type === 'clear') {
+      // a big change is either darts pulled or the camera moved: ask the board model
+      const tr = trackCam(c, 'clear');
+      if (tr.moved) { if (!tr.found) toast(`${c.name} wurde verschoben – Kalibrierung automatisch angepasst`); continue; }
       if (onCams) { c.hits = []; continue; }
+      if (trainOn) { aiClear(); continue; }
       onCamClear();
     } else if (ev.type === 'motion') lastMotion = Date.now();
   }
 }
 function onCamDart(c, ev) {
-  if (turn.length >= 3) return;
+  if ((aiOn() ? ai.turn : turn).length >= 3) return;
   const obs = { cam: c.id, x: ev.x, y: ev.y, ax: ev.ax, ay: ev.ay, conf: ev.conf };
   if (group && Date.now() - group.t < 900 && !group.obs.some((o) => o.cam === c.id)) { group.obs.push(obs); return; }
   group = { t: Date.now(), obs: [obs] };
@@ -979,12 +1052,21 @@ function onCamDart(c, ev) {
     group = null; finalizeGroup(g);
   }, activeCams().length > 1 ? 900 : 50);
 }
-function finalizeGroup(g) {
-  if (turn.length >= 3 || !match || st.over || isBotTurn()) return;
+// a detected dart: fused position, plus the alternatives when it sits right on a wire
+function camDart(g) {
   const f = learner.fuse(g.obs);
-  if (!f) return;
-  const t = segmentAt(f.x, f.y);
-  turn.push({ throw: t, pos: { x: f.x, y: f.y }, obs: g.obs, source: 'cam' });
+  if (!f) return null;
+  const odds = segmentOdds(f.x, f.y, f.sigma || 2.5);
+  const d = { throw: odds[0].t, pos: { x: f.x, y: f.y }, obs: g.obs, source: 'cam' };
+  if (odds[0].p < 0.7 && odds[1]) d.alts = [odds[0].t, odds[1].t];
+  return d;
+}
+function finalizeGroup(g) {
+  if (aiOn()) { if (ai.turn.length < 3) { const d = camDart(g); if (d) { ai.turn.push(d); renderAi(); } } return; }
+  if (turn.length >= 3 || !match || st.over || isBotTurn()) return;
+  const d = camDart(g);
+  if (!d) return;
+  turn.push(d);
   const v = turnVisit();
   render();
   if (v.finish) say('Check!'); else if (v.bust) say('Überworfen');
@@ -1026,14 +1108,133 @@ $('autoAdd').onclick = async () => {
 // =====================================================================
 // MODEL SCREEN
 // =====================================================================
-function renderModel() {
+// ----- KI-Training: throw, the app shows what it saw, the player fixes mistakes, the model learns -----
+const ai = { on: false, turn: [], sel: -1, mod: 1, n: 0, ok: 0 };
+function aiOn() { return ai.on && screen === 'model' && $('modal').classList.contains('hidden'); }
+$('aiBoard').innerHTML = boardSVG();
+$('aiStart').onclick = () => {
+  if (!activeCams().length) {
+    toast(Object.values(cams).some((c) => c.stream) ? 'Kamera erst kalibrieren' : 'Erst unter „Kameras“ eine Kamera starten');
+    show('cams'); return;
+  }
+  ai.on = true; ai.turn = []; ai.sel = -1; resetCams(); ensureDetecting(); renderAiCams(); renderAi();
+};
+$('aiStop').onclick = () => { if (ai.turn.length) aiCommit(); ai.on = false; renderAi(); };
+$('aiSave').onclick = () => { if (ai.turn.length) { aiCommit(); toast('Runde gespeichert – Darts ziehen'); } };
+function aiTruth(d) { return d.phantom ? null : d.truthT || d.throw; }
+function renderAi() {
+  const act = activeCams().length;
+  $('aiBody').classList.toggle('hidden', !ai.on);
+  $('aiStart').classList.toggle('hidden', ai.on);
+  $('aiHint').textContent = ai.on
+    ? 'Wirf bis zu 3 Darts. Stimmt alles, einfach die Darts ziehen: die Runde wird gespeichert. Ist ein Dart falsch, tippe ihn an und wähle den richtigen Wert.'
+    : act ? `${act} Kamera${act > 1 ? 's' : ''} bereit. Jede Runde macht die Erkennung für deinen Aufbau genauer.` : 'Starte zuerst unter „Kameras“ die Kamera. Kalibriert wird automatisch.';
+  if (!ai.on) return;
+  let h = '';
+  for (let i = 0; i < 3; i++) {
+    const d = ai.turn[i], sel = ai.sel === i ? ' sel' : '';
+    if (!d) { h += `<button class="aislot${sel}" data-i="${i}"><span><b>–</b><small>${i === ai.turn.length ? 'Dart nicht erkannt? Antippen' : ''}</small></span></button>`; continue; }
+    let cls = 'f', body;
+    if (d.phantom) { cls += ' fix'; body = `<s>${label(d.throw)}</s><b>✕</b><small>kein Dart</small>`; }
+    else if (d.source === 'manual') { cls += ' fix'; body = `<b>${d.truthT ? label(d.truthT) : '?'}</b><small>nicht erkannt</small>`; }
+    else if (d.truthT && label(d.truthT) !== label(d.throw)) { cls += ' fix'; body = `<s>${label(d.throw)}</s><b>${label(d.truthT)}</b><small>korrigiert</small>`; }
+    else if (d.alts && !d.truthT) { cls += ' alt'; body = `<b>${label(d.throw)}?</b><small>oder ${label(d.alts[1])}</small>`; }
+    else { cls += d.truthT ? ' ok' : ''; body = `<b>${label(d.throw)}</b><small>${d.truthT ? 'bestätigt' : 'erkannt'}</small>`; }
+    h += `<button class="aislot ${cls}${sel}" data-i="${i}"><span>${body}</span></button>`;
+  }
+  $('aiSlots').innerHTML = h;
+  $('aiTip').textContent = ai.sel >= 0 ? 'Wähle den richtigen Wert oder tippe genau auf die Stelle im Board.' : ai.turn.length ? 'Falsch erkannt? Dart antippen.' : 'Warte auf den ersten Dart …';
+  // keypad for the selected dart
+  const d = ai.turn[ai.sel];
+  $('aiKeys').classList.toggle('hidden', ai.sel < 0);
+  if (ai.sel >= 0) {
+    let k = '';
+    if (d?.alts) k += d.alts.map((t) => `<button class="altb" data-t="${label(t)}">Es war ${label(t)}</button>`).join('');
+    k += `<button class="m ${ai.mod === 2 ? 'on' : ''}" data-m="2">Double</button><button class="m ${ai.mod === 3 ? 'on' : ''}" data-m="3">Triple</button><button data-t="25">25</button>`;
+    for (let n = 1; n <= 20; n++) k += `<button data-n="${n}">${n}</button>`;
+    k += `<button class="w" data-t="Bull">Bull</button><button data-t="Miss">Miss</button>`;
+    k += d?.obs ? `<button class="w" data-x="phantom">Kein Dart</button>` : `<button class="w" data-x="del">Entfernen</button>`;
+    $('aiKeys').innerHTML = k;
+  }
+  // board markers
+  const marks = $('aiBoard').querySelector('.marks');
+  if (marks) marks.innerHTML = ai.turn.map((d, i) => {
+    let m = '';
+    if (d.pos && d.obs) m += `<circle cx="${d.pos.x}" cy="${-d.pos.y}" r="7" fill="none" stroke="#f2c14e" stroke-width="3"/><text x="${d.pos.x + 10}" y="${-d.pos.y - 8}" fill="#f2c14e" font-size="18" font-weight="700">${i + 1}</text>`;
+    if (d.truthPos) m += `<circle cx="${d.truthPos.x}" cy="${-d.truthPos.y}" r="6" fill="#2bd4ff" stroke="#000" stroke-width="2"/>`;
+    return m;
+  }).join('');
+  const s = learner.stats();
+  $('aiStats').innerHTML = `<div><b>${ai.n ? Math.round((ai.ok / ai.n) * 100) + ' %' : '–'}</b><span>diese Sitzung (${ai.ok}/${ai.n})</span></div>
+    <div><b>${s.total ? Math.round(s.acc * 100) + ' %' : '–'}</b><span>letzte 50 Darts</span></div><div><b>${s.total}</b><span>Darts gelernt</span></div>`;
+}
+$('aiSlots').onclick = (e) => {
+  const b = e.target.closest('.aislot'); if (!b) return;
+  const i = +b.dataset.i;
+  if (i > ai.turn.length) return;
+  if (i === ai.turn.length) { if (ai.turn.length >= 3) return; ai.turn.push({ source: 'manual', truthT: null }); }
+  ai.sel = ai.sel === i && ai.turn[i].truthT !== null ? -1 : i; ai.mod = 1; renderAi();
+};
+function aiSet(t, pos) {
+  const d = ai.turn[ai.sel]; if (!d) return;
+  d.truthT = t; d.truthPos = pos || null; d.phantom = false;
+  ai.sel = -1; ai.mod = 1; renderAi();
+}
+$('aiKeys').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.m) { ai.mod = ai.mod === +b.dataset.m ? 1 : +b.dataset.m; renderAi(); return; }
+  if (b.dataset.n) return aiSet({ m: ai.mod, n: +b.dataset.n });
+  if (b.dataset.t) return aiSet(parseLabel(b.dataset.t));
+  const d = ai.turn[ai.sel];
+  if (b.dataset.x === 'phantom' && d) { d.phantom = true; d.truthT = null; ai.sel = -1; renderAi(); }
+  if (b.dataset.x === 'del') { ai.turn.splice(ai.sel, 1); ai.sel = -1; renderAi(); }
+};
+$('aiBoard').addEventListener('pointerdown', (e) => {
+  if (!ai.on || ai.sel < 0) return;
+  const svg = $('aiBoard').querySelector('svg'), p = svgPointToBoard(svg, e.clientX, e.clientY);
+  aiSet(segmentAt(p.x, p.y), p);
+});
+function aiCommit() {
+  const ids = activeCams().map((c) => c.id);
+  for (const d of ai.turn) {
+    if (d.source === 'manual') { if (d.truthT) { learner.missed(ids); ai.n++; } continue; }
+    if (d.phantom) { learner.phantom(d.obs.map((o) => o.cam)); ai.n++; continue; }
+    const t = aiTruth(d), right = label(t) === label(d.throw);
+    ai.n++; if (right) ai.ok++;
+    if (!t.m && !d.truthPos) { if (!right) learner.data.history.push({ t: Date.now(), ok: 0 }); continue; } // a miss has no position to learn from
+    const pos = d.truthPos || nearestInSegment(d.pos, t);
+    learner.learn(d.obs, pos, !!d.truthT);
+  }
+  for (const c of Object.values(cams)) if (c.det.dirPrior) learner.cam(c.id).dir = { ...c.det.dirPrior };
+  learner.save(); syncSensitivity();
+  ai.turn = []; ai.sel = -1; renderAi(); renderModel(true);
+}
+function aiClear() { if (ai.turn.length && ai.sel < 0) { aiCommit(); toast('Runde gespeichert'); } }
+function renderAiCams() {
+  const list = activeCams();
+  $('aiCams').innerHTML = list.map((c) => `<div class="vid"><video data-c="${c.id}" playsinline muted autoplay></video><canvas class="ov" data-c="${c.id}"></canvas><span class="label">${esc(c.name)}</span></div>`).join('');
+  $('aiCams').querySelectorAll('video').forEach((v) => { v.srcObject = cams[v.dataset.c].stream; v.play().catch(() => {}); });
+}
+function drawAiCams() {
+  if (!ai.on) return;
+  $('aiCams').querySelectorAll('canvas').forEach((cv) => {
+    const c = cams[cv.dataset.c]; if (!c?.cal || !c.video.videoWidth) return;
+    const W = c.video.videoWidth, H = c.video.videoHeight;
+    if (cv.width !== W) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, W, H);
+    drawWire(ctx, c.cal.Hi, W, H, W / 640);
+    for (const d of ai.turn) if (d.pos) { const p = apply(c.cal.Hi, d.pos); ctx.beginPath(); ctx.arc(p.x * W, p.y * H, 10, 0, 7); ctx.lineWidth = 4; ctx.strokeStyle = '#f2c14e'; ctx.stroke(); }
+  });
+}
+function renderModel(statsOnly) {
+  if (!statsOnly) { renderAi(); if (ai.on) renderAiCams(); }
   const s = learner.stats();
   $('mAcc').textContent = s.total ? Math.round(s.acc * 100) + ' %' : '–';
   $('mTotal').textContent = s.total;
   const errs = s.cams.filter((c) => c.samples);
   $('mErr').textContent = errs.length ? fmt(Math.min(...errs.map((c) => c.err)), 1) : '–';
   $('modelSub').textContent = s.total < 20
-    ? 'Das Modell lernt aus jedem bestätigten und jedem korrigierten Dart. Nach etwa 50 bis 100 Darts pro Kamera merkst du den Unterschied deutlich.'
+    ? 'Die Erkennung lernt aus jedem Dart, den du bestätigst oder korrigierst: im Spiel und hier im Training. Nach etwa 50 bis 100 Darts merkst du den Unterschied deutlich.'
     : `Gelernt aus ${s.total} Darts. Korrekturen zählen stärker als Bestätigungen. Das Modell bleibt auf diesem Gerät gespeichert.`;
   $('mCurve').innerHTML = s.curve.length ? s.curve.map((a, i) => `<i style="height:${Math.max(2, a * 100)}%" title="Block ${i + 1}: ${Math.round(a * 100)} %"></i>`).join('') : '<p class="hint">Noch keine Daten. Spiele mit Autoscore, dann wächst hier die Kurve.</p>';
   $('mCams').innerHTML = s.cams.length ? s.cams.map((c) => `<div class="camrow"><div><b>${c.id === 'local' ? 'Kamera 1' : 'Handy'}</b><span>Kamera</span></div><div><b>${c.samples}</b><span>Beispiele</span></div><div><b>${fmt(c.err)} mm</b><span>Restfehler</span></div><div><b>${Math.round(c.sensitivity * 100)}</b><span>Empfindlichkeit</span></div><div><b>${c.misses} / ${c.phantoms}</b><span>Verpasst / Fehlalarme</span></div></div>`).join('') : '<p class="hint">Noch keine Kameradaten.</p>';
@@ -1301,6 +1502,9 @@ function tvRemoteMode(code) {
   });
   (async () => { for (let i = 0; i < 50 && typeof Peer === 'undefined'; i++) await sleep(100); go(); keepAwake(); })();
 }
+
+// test hook (used by the automated browser tests)
+window.dartDebug = { cams, trackCam, ai, learner, finalizeGroup, setMode: (m) => setMode(m) };
 
 // =====================================================================
 // BOOT

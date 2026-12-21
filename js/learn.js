@@ -66,16 +66,33 @@ export class Learner {
     if (!obs.length) return null;
     const cs = obs.map((o) => {
       const c = this.cam(o.cam), p = this.correct(o.cam, o);
-      return { ...p, cam: o.cam, w: (o.conf || 0.5) / Math.max(c.err2, 4) };
+      return { ...p, ax: o.ax, ay: o.ay, cam: o.cam, w: (o.conf || 0.5) / Math.max(c.err2, 4), err: Math.sqrt(c.err2) };
     });
-    if (cs.length > 1) {
-      cs.sort((a, b) => b.w - a.w);
-      const [a, b] = cs;
-      if (Math.hypot(a.x - b.x, a.y - b.y) > 30) return { x: a.x, y: a.y, cams: cs, used: [a.cam] };
+    cs.sort((a, b) => b.w - a.w);
+    // one camera: uncertainty from its learned error
+    if (cs.length === 1) { const c = this.cam(cs[0].cam); return { x: cs[0].x, y: cs[0].y, cams: cs, used: [cs[0].cam], sigma: c.n < 15 ? 2.5 : Math.min(4, Math.max(2, cs[0].err * 0.4)) }; }
+    const [a, b] = cs;
+    // Two cameras: each camera sees the dart as a line; mapped onto the board this line runs through
+    // the tip (the tip sits on the board). Where the two lines cross is the tip, even when the tip
+    // itself is hidden behind the barrel.
+    if (a.ax != null && b.ax != null) {
+      const la = Math.hypot(a.ax, a.ay), lb = Math.hypot(b.ax, b.ay);
+      if (la > 1e-6 && lb > 1e-6) {
+        const ux = a.ax / la, uy = a.ay / la, vx = b.ax / lb, vy = b.ay / lb, cr = ux * vy - uy * vx;
+        if (Math.abs(cr) > 0.34) { // lines cross at more than ~20°
+          const dx = b.x - a.x, dy = b.y - a.y, t = (dx * vy - dy * vx) / cr, s = (dx * uy - dy * ux) / cr;
+          if (Math.abs(t) < 22 && Math.abs(s) < 22) {
+            const ix = a.x + t * ux, iy = a.y + t * uy, mx = (a.x * a.w + b.x * b.w) / (a.w + b.w), my = (a.y * a.w + b.y * b.w) / (a.w + b.w);
+            return { x: ix * 0.75 + mx * 0.25, y: iy * 0.75 + my * 0.25, cams: cs, used: [a.cam, b.cam], cross: true, sigma: Math.min(5, Math.max(2, Math.hypot(a.x - b.x, a.y - b.y) / 4)) };
+          }
+        }
+      }
     }
+    const gap = Math.hypot(a.x - b.x, a.y - b.y);
+    if (gap > 30) return { x: a.x, y: a.y, cams: cs, used: [a.cam], sigma: 8 };
     let x = 0, y = 0, w = 0;
     for (const c of cs) { x += c.x * c.w; y += c.y * c.w; w += c.w; }
-    return { x: x / w, y: y / w, cams: cs, used: cs.map((c) => c.cam) };
+    return { x: x / w, y: y / w, cams: cs, used: cs.map((c) => c.cam), sigma: Math.min(8, Math.max(2.5, gap / 2)) };
   }
 
   // Train with the true position of a dart. obs = raw camera observations, truth = {x,y}

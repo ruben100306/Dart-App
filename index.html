@@ -25,7 +25,7 @@
     <button id="navPlayers" class="nav">Spieler</button>
     <button id="navTrain" class="nav">Training</button>
     <button id="navCams" class="nav">Kameras <i id="camDot" class="dot"></i></button>
-    <button id="navModel" class="nav">Modell</button>
+    <button id="navModel" class="nav">KI-Training</button>
     <button id="navFull" class="nav icon" aria-label="Vollbild">⛶</button>
   </nav>
 </header>
@@ -244,10 +244,10 @@
   <section class="tips">
     <h2>So klappt die Erkennung</h2>
     <ol>
-      <li>Kamera seitlich-vorne aufstellen, etwa 40 bis 70 cm vom Board, ganzes Board im Bild. Die zweite Kamera von der anderen Seite.</li>
-      <li>Gleichmäßiges Licht, möglichst ein Ring-Licht. Kamera nicht mehr bewegen nach dem Kalibrieren.</li>
-      <li>Kalibrieren: Auf „Kalibrieren“ tippen, die App erkennt das Board automatisch (20 muss oben sein). Gitter prüfen, Speichern. Falls nötig Punkte verschieben.</li>
-      <li>Im Spiel: Ein Dart nach dem anderen werfen. Fehler antippen und richtigstellen – das Modell lernt daraus.</li>
+      <li>Kamera starten: Die App sucht die Scheibe selbst und kalibriert sich automatisch. Das ganze Board muss im Bild sein, die 20 oben.</li>
+      <li>Verrutscht das Tablet oder Handy, merkt die App das und justiert selbst nach. Du musst nicht neu kalibrieren.</li>
+      <li>Am genauesten: zwei Kameras von links und rechts (Tablet + Handy). Dann trifft die App die Spitze auch, wenn sie verdeckt ist.</li>
+      <li>Gleichmäßiges Licht, möglichst ein Ring-Licht. Unter „KI-Training“ ein paar Runden werfen und Fehler antippen, dann lernt die Erkennung deinen Aufbau.</li>
     </ol>
     <label class="slider">Empfindlichkeit (wird automatisch angepasst)
       <input type="range" id="sens" min="10" max="95" value="50"></label>
@@ -257,9 +257,25 @@
 
 <!-- ============ MODEL ============ -->
 <main id="model" class="screen hidden">
-  <section class="hero"><h1>Lernendes Modell</h1><p class="sub" id="modelSub"></p></section>
+  <section class="hero"><h1>KI-Training</h1><p class="sub" id="modelSub"></p></section>
+  <section class="aitrain" id="aiBox">
+    <div class="aihead">
+      <div><h2 id="aiTitle">Trainiere die Erkennung</h2><p class="hint" id="aiHint"></p></div>
+      <button class="primary big" id="aiStart">▶ Training starten</button>
+    </div>
+    <div class="aibody hidden" id="aiBody">
+      <div class="aileft"><div class="aiboard" id="aiBoard"></div><div class="aicams" id="aiCams"></div></div>
+      <div class="aiside">
+        <div class="aislots" id="aiSlots"></div>
+        <p class="hint" id="aiTip"></p>
+        <div class="aikeys hidden" id="aiKeys"></div>
+        <div class="row"><button class="primary big" id="aiSave">✓ Runde speichern</button><button class="ghost" id="aiStop">Beenden</button></div>
+        <div class="aistats" id="aiStats"></div>
+      </div>
+    </div>
+  </section>
   <div class="modelgrid">
-    <div class="kpi"><b id="mAcc">–</b><span>Trefferquote, letzte 50 Darts</span></div>
+    <div class="kpi"><b id="mAcc">–</b><span>Richtig erkannt, letzte 50 Darts</span></div>
     <div class="kpi"><b id="mTotal">0</b><span>Darts gelernt</span></div>
     <div class="kpi"><b id="mErr">–</b><span>Restfehler (mm)</span></div>
   </div>

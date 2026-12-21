@@ -60,6 +60,8 @@ export class Detector {
     this.lastBlob = null; this.debug = null;
   }
   setCalibration(cal) { this.cal = cal; this.mask = null; this.ref = null; }
+  // tracking update: keep the reference image unless the picture really moved
+  updateCalibration(cal, resetRef) { this.cal = cal; this.mask = null; if (resetRef) { this.ref = null; this.state = 'idle'; } }
   get diffThreshold() { return Math.round(38 - this.sensitivity * 24); } // 14..38 grey levels
   grab(video) {
     const vw = video.videoWidth, vh = video.videoHeight;
@@ -136,11 +138,15 @@ export class Detector {
     if (!this.mask) this.buildMask();
     if (!this.ref) { this.setRef(g, video); this.prev = g; return null; }
     const T = this.diffThreshold, m = this.mask;
+    // global brightness drift (auto exposure, clouds): measured on the board and taken out
+    let so = 0, no = 0;
+    for (let i = 0; i < g.length; i += 7) if (m[i]) { so += g[i] - this.ref[i]; no++; }
+    const off = (this.off = no ? Math.round(so / no) : 0);
     let motion = 0, change = 0;
     for (let i = 0; i < g.length; i++) {
       if (!m[i]) continue;
       if (Math.abs(g[i] - this.prev[i]) > T) motion++;
-      if (Math.abs(g[i] - this.ref[i]) > T) change++;
+      if (Math.abs(g[i] - this.ref[i] - off) > T) change++;
     }
     this.prev = g;
     const mf = motion / this.maskCount, cf = change / this.maskCount;
@@ -168,7 +174,8 @@ export class Detector {
   }
   findDart(g, W, H, T) {
     const ref = this.ref, m = this.mask, on = new Uint8Array(W * H);
-    for (let i = 0; i < on.length; i++) if (m[i] && Math.abs(g[i] - ref[i]) > T) on[i] = 1;
+    const off = this.off || 0;
+    for (let i = 0; i < on.length; i++) if (m[i] && Math.abs(g[i] - ref[i] - off) > T) on[i] = 1;
     // connected components (8-neighbourhood); a dart often splits into pieces (tip, barrel, flight)
     // where it matches the board colour, so merge all sizeable pieces near the largest one.
     const lab = new Int32Array(W * H), stack = [], comps = [];
@@ -255,7 +262,7 @@ function blur(g, W, H) {
 // Finds the board by its red/green rings, fits an ellipse to the outer double ring and
 // reads the rotation from the red/green pattern (20 is assumed to be the red double nearest "up").
 // Returns { points (normalised, order 20/6/3/11), quality 0..1 } or { error }.
-export function autoCalibrate(src) {
+export function autoCalibrate(src, opt = {}) {
   const vw = src.videoWidth || src.width, vh = src.videoHeight || src.height;
   if (!vw) return { error: 'Kein Bild' };
   const W = 480, H = Math.round((W * vh) / vw);
@@ -267,7 +274,7 @@ export function autoCalibrate(src) {
   let n = 0, sx = 0, sy = 0;
   for (let i = 0, j = 0; j < col.length; i += 4, j++) {
     const r = d[i], g = d[i + 1], b = d[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    if (mx < 50 || mx - mn < 40) continue;
+    if (mx < 18 || mx - mn < 0.3 * mx + 6) continue; // relative: works in dim light too
     if (r === mx && r > g * 1.5 && r > b * 1.3) col[j] = 1;
     else if (g === mx && g > r * 1.2 && g > b * 1.05) col[j] = -1;
     else continue;
@@ -320,6 +327,7 @@ export function autoCalibrate(src) {
     const X = rx * a, Y = -ry * b; // ellipse axes (image y down)
     return { x: fit.cx + X * Math.cos(th) - Y * Math.sin(th), y: fit.cy + X * Math.sin(th) + Y * Math.cos(th) };
   };
+  if (opt.raw) return { ptsFor: (phi) => CAL_TARGETS.map((t) => { const p = toImg(t.x, t.y, phi); return { x: p.x / W, y: p.y / H }; }), fit, W, H };
   const sample = (p) => { const px = Math.round(p.x), py = Math.round(p.y); return px >= 0 && py >= 0 && px < W && py < H ? col[py * W + px] : 0; };
   // correlate double + treble ring colours with the expected pattern (index even = red)
   let best = { score: -Infinity, phis: [] };
@@ -401,4 +409,296 @@ function fitEllipse(pts) {
   const a2 = -Fp / Ap, b2 = -Fp / Cp;
   if (!(a2 > 0 && b2 > 0)) return null;
   return { cx: mx + x0 * sc, cy: my + y0 * sc, a: Math.sqrt(a2) * sc, b: Math.sqrt(b2) * sc, th };
+}
+
+// ---------- Model-based board fit (perspective-correct) ----------
+// Compares the camera image with a model of the board pattern (red/green rings, black/white singles,
+// dark surround) and adjusts a full homography until they match. It needs a rough start
+// (auto-detection or the last calibration) and is used for both calibration and continuous tracking:
+// when the tablet or phone moves a little, the fit simply follows the board.
+function featureMaps(src, W) {
+  const vw = src.videoWidth || src.width, vh = src.videoHeight || src.height;
+  if (!vw) return null;
+  const H = Math.round((W * vh) / vw);
+  const c = (featureMaps.c ||= document.createElement('canvas'));
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(src, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data, f1 = new Float32Array(W * H), f2 = new Float32Array(W * H);
+  for (let i = 0, j = 0; j < f1.length; i += 4, j++) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    f1[j] = (r - g) / (r + g + b + 40); // red > 0, green < 0, black/white ≈ 0
+    f2[j] = (r * 77 + g * 150 + b * 29) / 65280;
+  }
+  return { W, H, f1, f2 };
+}
+function boxBlurF(a, W, H, r) {
+  r = Math.round(r);
+  if (r < 1) return a;
+  const t = new Float32Array(a.length), o = new Float32Array(a.length), n = 2 * r + 1;
+  for (let y = 0; y < H; y++) {
+    let s = 0; const row = y * W;
+    for (let x = -r; x <= r; x++) s += a[row + Math.min(W - 1, Math.max(0, x))];
+    for (let x = 0; x < W; x++) {
+      t[row + x] = s / n;
+      s += a[row + Math.min(W - 1, x + r + 1)] - a[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let s = 0;
+    for (let y = -r; y <= r; y++) s += t[Math.min(H - 1, Math.max(0, y)) * W + x];
+    for (let y = 0; y < H; y++) {
+      o[y * W + x] = s / n;
+      s += t[Math.min(H - 1, y + r + 1) * W + x] - t[Math.max(0, y - r) * W + x];
+    }
+  }
+  return o;
+}
+function bil(a, W, H, x, y) {
+  if (!(x >= 0 && y >= 0 && x < W - 1 && y < H - 1)) return NaN;
+  const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * W + x0;
+  return (a[i] * (1 - fx) + a[i + 1] * fx) * (1 - fy) + (a[i + W] * (1 - fx) + a[i + W + 1] * fx) * fy;
+}
+// crisp board model: [red, green, light] indicators (dark = none of them)
+function boardBasis(bx, by) {
+  const r = Math.hypot(bx, by);
+  if (r <= R.bullIn) return [1, 0, 0];
+  if (r <= R.bullOut) return [0, 1, 0];
+  if (r > R.doubleOut) return [0, 0, 0];
+  const i = Math.floor(((((Math.atan2(bx, by) * 180) / Math.PI + 369) % 360)) / 18), even = i % 2 === 0;
+  if (r >= R.doubleIn || (r >= R.trebleIn && r <= R.trebleOut)) return even ? [1, 0, 0] : [0, 1, 0];
+  return even ? [0, 0, 0] : [0, 0, 1];
+}
+const sampleCache = {};
+// sample points in board mm, roughly evenly spread (step = spacing in mm)
+function boardSamples(step) {
+  if (sampleCache[step]) return sampleCache[step];
+  const out = [];
+  for (let r = 3; r <= 182; r += step) {
+    const n = Math.max(12, Math.round((2 * Math.PI * r) / step)), off = (r / step) % 2 ? 0.5 : 0;
+    for (let i = 0; i < n; i++) { const t = ((i + off) / n) * 2 * Math.PI; out.push(r * Math.sin(t), r * Math.cos(t)); }
+  }
+  return (sampleCache[step] = new Float32Array(out));
+}
+const basisCache = new Map();
+function basisFor(step, smm) {
+  const k = step + ':' + Math.round(smm * 2);
+  if (!basisCache.has(k)) { if (basisCache.size > 24) basisCache.clear(); basisCache.set(k, blurredBasis(boardSamples(step), Math.round(smm * 2) / 2)); }
+  return basisCache.get(k);
+}
+// blurred model at every sample (average of the crisp model over a small neighbourhood)
+function blurredBasis(S, smm) {
+  const n = S.length / 2, B = new Float32Array(n * 3), offs = [];
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) offs.push([(i * smm) / 2, (j * smm) / 2, (3 - Math.abs(i)) * (3 - Math.abs(j))]);
+  const wsum = offs.reduce((a, o) => a + o[2], 0);
+  for (let k = 0; k < n; k++) {
+    let r = 0, g = 0, l = 0;
+    for (const [ox, oy, w] of offs) { const b = boardBasis(S[2 * k] + ox, S[2 * k + 1] + oy); r += b[0] * w; g += b[1] * w; l += b[2] * w; }
+    B[3 * k] = r / wsum; B[3 * k + 1] = g / wsum; B[3 * k + 2] = l / wsum;
+  }
+  return B;
+}
+function mapAll(P, S, out) {
+  const Hm = homography(CAL_TARGETS, P);
+  if (!Hm) return null;
+  for (let k = 0; k < S.length; k += 2) {
+    const x = S[k], y = S[k + 1], w = Hm[6] * x + Hm[7] * y + Hm[8];
+    out[k] = (Hm[0] * x + Hm[1] * y + Hm[2]) / w; out[k + 1] = (Hm[3] * x + Hm[4] * y + Hm[5]) / w;
+  }
+  return out;
+}
+function sampleAt(g1, g2, W, H, XY, o1, o2) {
+  for (let k = 0, n = XY.length / 2; k < n; k++) { o1[k] = bil(g1, W, H, XY[2 * k], XY[2 * k + 1]); o2[k] = bil(g2, W, H, XY[2 * k], XY[2 * k + 1]); }
+}
+// weighted least squares for the photometric model of one channel: v ≈ c0 + c1*a + c2*b
+function lin3(v, A, Bv, wts) {
+  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], y = [0, 0, 0];
+  for (let k = 0; k < v.length; k++) {
+    if (Number.isNaN(v[k]) || !wts[k]) continue;
+    const r = [1, A(k), Bv(k)], w = wts[k];
+    for (let i = 0; i < 3; i++) { y[i] += w * r[i] * v[k]; for (let j = 0; j < 3; j++) M[i][j] += w * r[i] * r[j]; }
+  }
+  for (let i = 0; i < 3; i++) M[i][i] += 1e-6;
+  return solve(M, y) || [0, 0, 0];
+}
+// Model state for one blur level: samples S, blurred model B, blurred feature images g1/g2.
+function makeLevel(fm, br, step, pxmm) {
+  const S = boardSamples(step), n = S.length / 2;
+  return {
+    S, n, B: basisFor(step, (br * 1.1) / Math.max(pxmm, 0.05)),
+    g1: boxBlurF(boxBlurF(fm.f1, fm.W, fm.H, br), fm.W, fm.H, br), g2: boxBlurF(boxBlurF(fm.f2, fm.W, fm.H, br), fm.W, fm.H, br),
+    XY: new Float32Array(S.length), XY2: new Float32Array(S.length),
+    v1: new Float32Array(n), v2: new Float32Array(n), d1: new Float32Array(n), d2: new Float32Array(n),
+    w: new Float32Array(n).fill(1), s1: 1, s2: 1, W: fm.W, H: fm.H,
+  };
+}
+// photometric fit (gain/offset per channel) and residuals at the current sample values
+function fitPhoto(L) {
+  const { B, v1, v2, w } = L;
+  L.c1 = lin3(v1, (k) => B[3 * k], (k) => B[3 * k + 1], w);
+  L.c2 = lin3(v2, (k) => B[3 * k + 2], (k) => B[3 * k] + B[3 * k + 1], w);
+}
+function res(L, k) {
+  const { B, c1, c2 } = L, r = B[3 * k], g = B[3 * k + 1];
+  return [L.v1[k] - (c1[0] + c1[1] * r + c1[2] * g), L.v2[k] - (c2[0] + c2[1] * B[3 * k + 2] + c2[2] * (r + g))];
+}
+function evalLevel(L, P) {
+  if (!mapAll(P, L.S, L.XY)) return Infinity;
+  sampleAt(L.g1, L.g2, L.W, L.H, L.XY, L.v1, L.v2);
+  L.w.fill(1); fitPhoto(L);
+  // unexplained share of the image variation (1 - R²) per channel; outliers are capped
+  let m = 0, mu1 = 0, mu2 = 0;
+  for (let k = 0; k < L.n; k++) if (!Number.isNaN(L.v1[k])) { mu1 += L.v1[k]; mu2 += L.v2[k]; m++; }
+  if (m < L.n * 0.5) return Infinity;
+  mu1 /= m; mu2 /= m;
+  let r1s = 0, r2s = 0, t1 = 0, t2 = 0;
+  const c1 = 9 * L.s1 * L.s1, c2 = 9 * L.s2 * L.s2;
+  for (let k = 0; k < L.n; k++) {
+    if (Number.isNaN(L.v1[k])) continue;
+    const [r1, r2] = res(L, k);
+    r1s += Math.min(c1, r1 * r1); r2s += Math.min(c2, r2 * r2); t1 += (L.v1[k] - mu1) ** 2; t2 += (L.v2[k] - mu2) ** 2;
+  }
+  const sane = L.c1[1] > 0 && L.c1[2] < 0 && L.c2[1] > 0;
+  return ((r1s / Math.max(t1, 1e-9) + r2s / Math.max(t2, 1e-9)) / 2) * (sane ? 1 : 3);
+}
+function setScales(L) {
+  let a = 0, b = 0, m = 0;
+  for (let k = 0; k < L.n; k++) { if (Number.isNaN(L.v1[k])) continue; const [r1, r2] = res(L, k); a += r1 * r1; b += r2 * r2; m++; }
+  L.s1 = Math.sqrt(a / Math.max(m, 1)) + 1e-4; L.s2 = Math.sqrt(b / Math.max(m, 1)) + 1e-4;
+}
+const pxmmOf = (P) => (Math.hypot(P[0].x - P[2].x, P[0].y - P[2].y) + Math.hypot(P[1].x - P[3].x, P[1].y - P[3].y)) / (4 * R.doubleOut);
+// Gauss-Newton on the 8 image coordinates of the 4 calibration points (robust weights)
+function gaussNewton(L, P, iters, br) {
+  const { n } = L;
+  for (let it = 0; it < iters; it++) {
+    if (!mapAll(P, L.S, L.XY)) return P;
+    sampleAt(L.g1, L.g2, L.W, L.H, L.XY, L.v1, L.v2); fitPhoto(L);
+    const e1 = new Float32Array(n), e2 = new Float32Array(n);
+    for (let k = 0; k < n; k++) {
+      if (Number.isNaN(L.v1[k])) { L.w[k] = 0; continue; }
+      const [r1, r2] = res(L, k); e1[k] = r1 / L.s1; e2[k] = r2 / L.s2;
+      const e = Math.hypot(e1[k], e2[k]); L.w[k] = e < 1.5 ? 1 : 1.5 / e;
+    }
+    const J = [], dlt = 0.5;
+    for (let j = 0; j < 8; j++) {
+      const Q = P.map((p) => ({ ...p })); if (j & 1) Q[j >> 1].y += dlt; else Q[j >> 1].x += dlt;
+      mapAll(Q, L.S, L.XY2); sampleAt(L.g1, L.g2, L.W, L.H, L.XY2, L.d1, L.d2);
+      const a = new Float32Array(n), b = new Float32Array(n);
+      for (let k = 0; k < n; k++) { a[k] = (L.d1[k] - L.v1[k]) / dlt / L.s1; b[k] = (L.d2[k] - L.v2[k]) / dlt / L.s2; }
+      J.push(a, b);
+    }
+    const A = Array.from({ length: 8 }, () => new Array(8).fill(0)), bb = new Array(8).fill(0);
+    for (let k = 0; k < n; k++) {
+      const w = L.w[k]; if (!w) continue;
+      for (let i = 0; i < 8; i++) {
+        const a1 = J[2 * i][k], a2 = J[2 * i + 1][k];
+        if (Number.isNaN(a1) || Number.isNaN(a2)) continue;
+        bb[i] -= w * (a1 * e1[k] + a2 * e2[k]);
+        for (let j = i; j < 8; j++) { const q1 = J[2 * j][k], q2 = J[2 * j + 1][k]; if (!Number.isNaN(q1) && !Number.isNaN(q2)) A[i][j] += w * (a1 * q1 + a2 * q2); }
+      }
+    }
+    let tr = 0; for (let i = 0; i < 8; i++) { for (let j = 0; j < i; j++) A[i][j] = A[j][i]; tr += A[i][i]; }
+    for (let i = 0; i < 8; i++) A[i][i] += (tr / 8) * 0.02 + 1e-9;
+    const dx = solve(A, bb); if (!dx) break;
+    let mx = 0; for (const v of dx) mx = Math.max(mx, Math.abs(v));
+    const lim = Math.max(1.5, br * 1.5), sc = mx > lim ? lim / mx : 1;
+    P = P.map((p, i) => ({ x: p.x + dx[2 * i] * sc, y: p.y + dx[2 * i + 1] * sc }));
+    if (mx * sc < 0.03) break;
+  }
+  return P;
+}
+function finalScore(L, P) {
+  mapAll(P, L.S, L.XY); sampleAt(L.g1, L.g2, L.W, L.H, L.XY, L.v1, L.v2); L.w.fill(1); fitPhoto(L);
+  let ss1 = 0, st1 = 0, ss2 = 0, st2 = 0, m = 0, mu1 = 0, mu2 = 0;
+  for (let k = 0; k < L.n; k++) if (!Number.isNaN(L.v1[k])) { mu1 += L.v1[k]; mu2 += L.v2[k]; m++; }
+  if (m < L.n * 0.6) return { score: 0, inside: m / L.n };
+  mu1 /= m; mu2 /= m;
+  for (let k = 0; k < L.n; k++) {
+    if (Number.isNaN(L.v1[k])) continue;
+    const [r1, r2] = res(L, k);
+    ss1 += r1 * r1; st1 += (L.v1[k] - mu1) ** 2; ss2 += r2 * r2; st2 += (L.v2[k] - mu2) ** 2;
+  }
+  const q1 = 1 - ss1 / Math.max(st1, 1e-9), q2 = 1 - ss2 / Math.max(st2, 1e-9);
+  const sane = L.c1[1] > 0.01 && L.c1[2] < -0.01 && L.c2[1] > 0.03; // red is red, green is green, white is bright
+  return { score: sane ? Math.max(0, (q1 + q2) / 2) : 0, q1, q2, inside: m / L.n };
+}
+// Adjust a calibration so the board model fits the image. points: normalised 20/6/3/11 points.
+// opts.search: also look for a shifted board first (camera bumped). opts.dense: finest sampling.
+export function refineCalibration(src, points, opts = {}) {
+  const fm = opts.fm || featureMaps(src, opts.width || 640);
+  if (!fm) return { error: 'Kein Bild' };
+  const { W, H } = fm;
+  let P = points.map((p) => ({ x: p.x * W, y: p.y * H }));
+  const P0 = P.map((p) => ({ ...p }));
+  const levels = opts.levels || [8, 4, 2, 1];
+  let L = null;
+  for (let li = 0; li < levels.length; li++) {
+    const br = levels[li], fine = li === levels.length - 1;
+    L = makeLevel(fm, br, fine ? (opts.dense ? 2.5 : 3.5) : br >= 6 ? 6 : 4.5, pxmmOf(P));
+    evalLevel(L, P); setScales(L);
+    if (li === 0 && opts.search) {
+      const step = Math.max(4, Math.round(br)), range = Math.round((opts.search === true ? 0.3 : opts.search) * pxmmOf(P) * R.doubleOut);
+      let best = { e: evalLevel(L, P), dx: 0, dy: 0 };
+      for (let dy = -range; dy <= range; dy += step) for (let dx = -range; dx <= range; dx += step) {
+        if (!dx && !dy) continue;
+        const e = evalLevel(L, P.map((p) => ({ x: p.x + dx, y: p.y + dy })));
+        if (e < best.e) best = { e, dx, dy };
+      }
+      P = P.map((p) => ({ x: p.x + best.dx, y: p.y + best.dy }));
+    }
+    P = gaussNewton(L, P, opts.iters || 10, br);
+  }
+  const q = finalScore(L, P);
+  if (q.inside < 0.6) return { error: 'Board nicht vollständig im Bild', score: 0 };
+  const shift = Math.max(...P.map((p, i) => Math.hypot(p.x - P0[i].x, p.y - P0[i].y)));
+  return { points: P.map((p) => ({ x: p.x / W, y: p.y / H })), ...q, shift: (shift / W) * 640 };
+}
+// Find the board from scratch: rough ellipse detection, rotation from the board model, then the fine fit.
+// The colour pattern repeats every 36°, so of the matching rotations the one with 20 nearest "up" wins.
+export function findBoard(src) {
+  const a = autoCalibrate(src, { raw: true });
+  if (a.error) return a;
+  const fm = featureMaps(src, 640);
+  if (!fm) return { error: 'Kein Bild' };
+  const toPx = (pts) => pts.map((p) => ({ x: p.x * fm.W, y: p.y * fm.H }));
+  const L = makeLevel(fm, 6, 6, pxmmOf(toPx(a.ptsFor(0))));
+  evalLevel(L, toPx(a.ptsFor(0))); setScales(L);
+  // the rough ellipse can be too big or small (logos, perspective): search a stretch in x and y,
+  // then the rotation phase, using the board model at a coarse blur
+  let sxy = [1, 1];
+  const stretched = (pts) => { const P = toPx(pts), cx = (P[0].x + P[2].x) / 2, cy = (P[1].y + P[3].y) / 2; return P.map((p) => ({ x: cx + (p.x - cx) * sxy[0], y: cy + (p.y - cy) * sxy[1] })); };
+  const phaseErr = () => { const e = []; for (let k = 0; k < 360; k += 2) e.push(evalLevel(L, stretched(a.ptsFor((k * Math.PI) / 180)))); return e; };
+  // coarse search over stretch (x, y) and rotation phase; keep several good starts
+  const starts = [];
+  for (let sx = 0.8; sx <= 1.17; sx += 0.09) for (let sy = 0.8; sy <= 1.17; sy += 0.09) {
+    sxy = [sx, sy];
+    const ph = new Array(18).fill(0);
+    for (let k = 0; k < 360; k += 4) { const v = evalLevel(L, stretched(a.ptsFor((k * Math.PI) / 180))); ph[(k % 36) / 2] += Math.min(v, 3); }
+    for (let k = 0; k < 36; k += 4) starts.push({ sx, sy, k, t: ph[k / 2] });
+  }
+  starts.sort((p, q) => p.t - q.t);
+  const tryStart = (st) => {
+    sxy = [st.sx, st.sy];
+    // of the 10 rotations with this phase, take the one that puts 20 nearest to image-up
+    let best = null;
+    for (let j = 0; j < 10; j++) {
+      const P = stretched(a.ptsFor(((st.k + 36 * j) * Math.PI) / 180)), cx = (P[0].x + P[2].x) / 2, cy = (P[0].y + P[2].y) / 2;
+      const up = (cy - P[0].y) / (Math.hypot(P[0].x - cx, P[0].y - cy) || 1);
+      if (!best || up > best.up) best = { up, P };
+    }
+    return refineCalibration(src, best.P.map((p) => ({ x: p.x / fm.W, y: p.y / fm.H })), { fm, dense: true, levels: [14, 8, 4, 2, 1] });
+  };
+  let r = null;
+  const tried = [];
+  for (const st of starts) {
+    if (tried.length >= 5) break;
+    if (tried.some((t) => Math.abs(t.sx - st.sx) < 0.1 && Math.abs(t.sy - st.sy) < 0.1 && Math.abs(t.k - st.k) < 6)) continue;
+    tried.push(st);
+    const t = tryStart(st);
+    if (!r || (!t.error && (r.error || t.score > r.score))) r = t;
+    if (!r.error && r.score > 0.7) break;
+  }
+  if (r.error) return r;
+  if (r.score < 0.6) return { error: 'Board nicht sicher erkannt. Licht verbessern oder Punkte von Hand setzen.', score: r.score, points: r.points };
+  return { ...r, quality: r.score };
 }

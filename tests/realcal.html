@@ -1,0 +1,51 @@
+<!doctype html><meta charset="utf-8"><title>Real board calibration test</title>
+<body style="background:#222;color:#ddd;font:13px monospace"><pre id="out"></pre><canvas id="cv"></canvas>
+<script type="module">
+import { autoCalibrate, findBoard, refineCalibration, calibrationMatrices, apply } from '../js/vision.js';
+import { R, ORDER } from '../js/board.js';
+const load = (u) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; });
+const cases = await (await fetch('real/cases.json')).json();
+const out = [], log = (s) => (document.getElementById('out').textContent += s + '\n');
+const ap = (H, p) => { const w = H[2][0] * p.x + H[2][1] * p.y + H[2][2]; return { x: (H[0][0] * p.x + H[0][1] * p.y + H[0][2]) / w, y: (H[1][0] * p.x + H[1][1] * p.y + H[1][2]) / w }; };
+// ground truth in the original photos (found by the fit on the face-on image, checked visually)
+const truthOrig = {};
+for (const f of ['d1_pred.JPG', 'd2_pred.JPG']) {
+  const im = await load('real/' + f); const r = findBoard(im);
+  truthOrig[f.slice(0, 2)] = r.points.map((p) => ({ x: p.x * im.width, y: p.y * im.height }));
+  log(`${f} orig score ${r.score?.toFixed(3)} pts ${JSON.stringify(truthOrig[f.slice(0, 2)].map((p) => [p.x.toFixed(1), p.y.toFixed(1)]))}`);
+  if (f.startsWith(new URLSearchParams(location.search).get('show') || 'zz')) draw(im, r.points);
+}
+const truthOf = (c, im) => truthOrig[c.src.slice(0, 2)].map((p) => { const q = ap(c.H, p); return { x: q.x / im.width, y: q.y / im.height }; });
+// error in mm: map detected points through the TRUE board->image mapping inverse
+function errMM(pts, truth) {
+  const T = calibrationMatrices(truth), D = calibrationMatrices(pts);
+  if (!D) return 999;
+  let e = 0;
+  for (let k = 0; k < 40; k++) { const a = (k * 9 * Math.PI) / 180; for (const rr of [16, 103, 166]) {
+    const b = { x: rr * Math.sin(a), y: rr * Math.cos(a) }, img = apply(T.Hi, b), back = apply(D.H, img);
+    e = Math.max(e, Math.hypot(back.x - b.x, back.y - b.y)); } }
+  return e;
+}
+const want = new URLSearchParams(location.search).get('only');
+for (const c of cases) {
+  if (want && !c.file.includes(want)) continue;
+  const im = await load('real/' + c.file), truth = truthOf(c, im);
+  const t0 = performance.now(), a = autoCalibrate(im), t1 = performance.now(), r = findBoard(im), t2 = performance.now();
+  const row = { file: c.file, affineErr: a.error ? a.error : +errMM(a.points, truth).toFixed(2), fitErr: r.error ? r.error : +errMM(r.points, truth).toFixed(2), score: r.score && +r.score.toFixed(3), ms: Math.round(t2 - t1), affMs: Math.round(t1 - t0) };
+  if (c.bumpOf) { // tracking: start from the old calibration
+    const prev = truthOf(cases.find((x) => x.file === c.bumpOf), im);
+    const t3 = performance.now(), tr = refineCalibration(im, prev, { search: true, levels: [8, 4, 2] }), t4 = performance.now();
+    row.trackErr = tr.error ? tr.error : +errMM(tr.points, truth).toFixed(2); row.trackScore = tr.score && +tr.score.toFixed(3); row.trackMs = Math.round(t4 - t3); row.startErr = +errMM(prev, truth).toFixed(1);
+  }
+  out.push(row); log(JSON.stringify(row));
+  if (want && c.file.includes(want) && r.points) draw(im, r.points);
+}
+window.RESULTS = out; window.DONE = true;
+function draw(im, pts) {
+  const cv = document.getElementById('cv'); cv.width = im.width; cv.height = im.height; const x = cv.getContext('2d'); x.drawImage(im, 0, 0);
+  const m = calibrationMatrices(pts); const P = (bx, by) => { const p = apply(m.Hi, { x: bx, y: by }); return [p.x * im.width, p.y * im.height]; };
+  x.strokeStyle = '#ff0'; x.lineWidth = 1;
+  for (const r of [R.bullIn, R.bullOut, R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut]) { x.beginPath(); for (let a = 0; a <= 360; a += 4) { const [u, v] = P(r * Math.sin(a * Math.PI / 180), r * Math.cos(a * Math.PI / 180)); a ? x.lineTo(u, v) : x.moveTo(u, v); } x.stroke(); }
+  x.beginPath(); for (let i = 0; i < 20; i++) { const a = (i * 18 + 9) * Math.PI / 180; const [a1, b1] = P(R.bullOut * Math.sin(a), R.bullOut * Math.cos(a)), [a2, b2] = P(R.doubleOut * Math.sin(a), R.doubleOut * Math.cos(a)); x.moveTo(a1, b1); x.lineTo(a2, b2); } x.stroke();
+}
+</script>
