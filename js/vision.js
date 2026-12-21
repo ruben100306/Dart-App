@@ -908,7 +908,7 @@ export function viewAngle(cal, W, H) {
   const G = camGeom(cal.Hi, W, H);
   if (!G.ok) return null;
   const a = Math.round(G.tilt);
-  if (a < 30) return { a, ok: false, text: `Blickwinkel ${a}° · zu frontal. Kamera weiter zur Seite und flacher stellen.` };
-  if (a > 80) return { a, ok: false, text: `Blickwinkel ${a}° · sehr flach. Etwas mehr von vorne filmen, damit das Board gut erkannt wird.` };
+  if (a < 30) return { a, ok: false, text: `Blickwinkel ${a}° · funktioniert. Wenn es der Platz erlaubt, wäre es etwas seitlicher noch genauer.` };
+  if (a > 80) return { a, ok: false, text: `Blickwinkel ${a}° · funktioniert. Falls die Scheibe öfter nicht gefunden wird, etwas mehr von vorne filmen.` };
   return { a, ok: true, text: `Blickwinkel ${a}° · gut${a < 45 ? ' (noch flacher von der Seite wäre genauer)' : ''}` };
 }
