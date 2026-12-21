@@ -25,6 +25,10 @@ export function createPlayer(name) {
   list.push(p); write(K.players, list);
   return p;
 }
+export function setPlayerFav(id, fav) {
+  const list = allPlayers(), p = list.find((x) => x.id === id);
+  if (p) { if (+fav) p.fav = +fav; else delete p.fav; write(K.players, list); }
+}
 export function renamePlayer(id, name) {
   const list = allPlayers(), p = list.find((x) => x.id === id);
   if (p && name.trim()) { p.name = name.trim().slice(0, 18); write(K.players, list); }

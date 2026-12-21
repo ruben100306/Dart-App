@@ -5,7 +5,7 @@ import { LEVELS, levelById, botDart } from './bot.js';
 import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration, fitFromTaps } from './vision.js';
 import { Learner } from './learn.js';
 import { pairCode, newPairCode, remoteUrl, PairHost, PairClient, TvClient, OnlineHost, OnlineGuest, onlineCode } from './pair.js';
-import { players, player, createPlayer, renamePlayer, deletePlayer, history, activeHistory, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG } from './profiles.js';
+import { players, player, createPlayer, renamePlayer, setPlayerFav, deletePlayer, history, activeHistory, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG } from './profiles.js';
 import { initStorage, setRaw, requestPersist } from './storage.js';
 import { initSafety, renderBackupBox, renderBackupBanner } from './safety.js';
 import { MODES as TMODES, startTraining } from './training.js';
@@ -38,17 +38,23 @@ const learner = new Learner();
 const params = new URLSearchParams(location.search);
 
 // ---------- screens ----------
-const SCREENS = ['home', 'setupScr', 'players', 'train', 'game', 'cams', 'model', 'remote', 'tvScr', 'onlineScr'];
+const SCREENS = ['home', 'setupScr', 'players', 'train', 'stats', 'game', 'cams', 'model', 'remote', 'tvScr', 'onlineScr'];
 let screen = 'home';
-const NAV = { home: 'navHome', players: 'navPlayers', train: 'navTrain', cams: 'navCams', model: 'navModel' };
+const NAV = { home: 'navHome', players: 'navPlayers', train: 'navTrain', stats: 'navStats', cams: 'navMore', model: 'navMore' };
 function show(name) {
   screen = name;
   SCREENS.forEach((s) => $(s).classList.toggle('hidden', s !== name));
-  Object.entries(NAV).forEach(([k, id]) => $(id).classList.toggle('on', k === name || (k === 'home' && name === 'setupScr')));
+  const navOn = NAV[name] || (name === 'setupScr' || name === 'game' ? 'navHome' : '');
+  document.querySelectorAll('.mainnav .nav').forEach((b) => b.classList.toggle('on', b.id === navOn));
+  document.body.dataset.screen = name;
+  // zooming is allowed everywhere except where taps must hit (game, TV, phone camera)
+  const vp = document.querySelector('meta[name=viewport]'), lock = ['game', 'tvScr', 'remote'].includes(name);
+  if (vp) vp.content = 'width=device-width, initial-scale=1, viewport-fit=cover' + (lock ? ', maximum-scale=1, user-scalable=no' : '');
+  closeMore();
   if (name === 'model') renderModel();
   if (name === 'cams') renderCams();
   if (name === 'game') { render(); keepAwake(); }
-  if (name === 'home') renderDashboard();
+  if (name === 'home' || name === 'stats') renderDashboard();
   if (name === 'setupScr') renderSetup();
   if (name === 'players') renderPlayers();
   if (name === 'train') renderTrainSetup();
@@ -58,9 +64,16 @@ $('goHome').onclick = () => (match && !st.over && screen !== 'game' ? show('game
 $('navHome').onclick = () => show('home');
 $('navPlayers').onclick = () => show('players');
 $('navTrain').onclick = () => show('train');
+$('navStats').onclick = () => show('stats');
 $('navCams').onclick = () => show('cams');
 $('navModel').onclick = () => show('model');
+// "Mehr" menu: autoscore, online, TV, backup, fullscreen
+function closeMore() { $('morePanel').classList.add('hidden'); $('navMore').classList.remove('open'); }
+$('navMore').onclick = (e) => { e.stopPropagation(); const open = $('morePanel').classList.toggle('hidden'); $('navMore').classList.toggle('open', !open); };
+document.addEventListener('click', (e) => { if (!e.target.closest('#morePanel, #navMore')) closeMore(); });
+$('moreBackup').onclick = () => { show('players'); setTimeout(() => document.querySelector('.card.backup')?.scrollIntoView({ behavior: 'smooth' }), 50); };
 $('navFull').onclick = () => {
+  closeMore();
   const d = document;
   if (!d.fullscreenElement) d.documentElement.requestFullscreen?.().catch(() => {}); else d.exitFullscreen?.();
 };
@@ -69,7 +82,7 @@ async function keepAwake() { try { if (!wakeLock) { wakeLock = await navigator.w
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (screen === 'game' || screen === 'remote')) keepAwake(); });
 
 // ---------- caller (speech) ----------
-let opts = { caller: true, autoConfirm: true, askDarts: true, ...store.get('opts', {}) };
+let opts = { caller: true, autoConfirm: true, askDarts: true, fx: true, ...store.get('opts', {}) };
 function say(text) {
   if (!opts.caller || !('speechSynthesis' in window)) return;
   try {
@@ -128,6 +141,10 @@ function renderDashboard() {
   const s = summary(pid || '__none');
   $('dashWho').textContent = pid ? `Zahlen von ${player(pid).name}` : 'Deine Zahlen';
   $('dashKpis').innerHTML = kpiHtml(s);
+  const coQ = s.coAttempts ? Math.round((s.checkouts / s.coAttempts) * 100) + ' %' : '–';
+  $('homeMini').innerHTML = !ps.length
+    ? `<div class="welcome"><h2>Willkommen!</h2><ol><li><button class="linkbtn" data-go="players">Spieler anlegen</button>, damit Spiele und Average gespeichert werden.</li><li><button class="linkbtn" data-go="new">Erstes Spiel starten</button>, allein, gegen Freunde oder die KI.</li><li><button class="linkbtn" data-go="train">Im Training</button> deine Stärken und Schwächen herausfinden.</li></ol></div>`
+    : s.played ? `<button class="minikpis" data-go="stats"><span><b>${fmt(s.avg, 2)}</b>Average</span><span><b>${fmt(s.last10, 2)}</b>Letzte 10</span><span><b>${coQ}</b>Checkout</span><span><b>${s.matches}</b>Spiele</span><em>Alle Statistiken →</em></button>` : '';
   trendSVG($('dashTrend'), s.trend);
   $('dashRecent').innerHTML = recentHtml(s.recent.slice(0, 6));
   const hm = heatmapSVG(s.hits, s.pts);
@@ -147,12 +164,12 @@ function renderDashboard() {
   if (last) q.unshift({ id: 'last', t: 'Wie letztes Mal' });
   $('quickStart').innerHTML = q.map((x) => `<button class="chip" data-q="${x.id}">${esc(x.t)}</button>`).join('');
 }
+$('homeMini').onclick = (e) => { const g = e.target.closest('[data-go]')?.dataset.go; if (g === 'new') show('setupScr'); else if (g) show(g); };
 $('dashPlayer').onchange = (e) => { store.set('dashPid', e.target.value); renderDashboard(); };
 $('dNew').onclick = () => show('setupScr');
 $('dResume').onclick = () => show('game');
-$('dTrain').onclick = () => show('train');
 $('dOnline').onclick = () => { slots = [slots?.[0] || defaultSlot(), { type: 'online' }]; show('setupScr'); };
-$('dTv').onclick = () => openTvDialog();
+$('dTv').onclick = () => { closeMore(); openTvDialog(); };
 $('tvBtn').onclick = () => openTvDialog();
 $('quickStart').onclick = (e) => {
   const b = e.target.closest('[data-q]'); if (!b) return;
@@ -208,7 +225,7 @@ function renderSetup() {
     if (![301, 501, 701].includes(c.start)) $('customStart').value = c.start;
     setRadio('out', c.out); setRadio('in', c.in); $('legs').value = c.legs; $('sets').value = c.sets;
   }
-  $('optCaller').checked = opts.caller; $('optAutoConfirm').checked = opts.autoConfirm; $('optAskDarts').checked = opts.askDarts !== false;
+  $('optCaller').checked = opts.caller; $('optAutoConfirm').checked = opts.autoConfirm; $('optAskDarts').checked = opts.askDarts !== false; $('optFx').checked = opts.fx !== false;
   $('customStart').classList.toggle('hidden', document.querySelector('input[name=start]:checked').value !== 'custom');
   renderSummary();
 }
@@ -281,7 +298,7 @@ $('setup').addEventListener('submit', (e) => {
     out: document.querySelector('input[name=out]:checked').value, in: document.querySelector('input[name=in]:checked').value,
     legs: Math.max(1, parseInt($('legs').value) || 1), sets: Math.max(0, parseInt($('sets').value) || 0), starter: starterSel,
   };
-  opts = { caller: $('optCaller').checked, autoConfirm: $('optAutoConfirm').checked, askDarts: $('optAskDarts').checked };
+  opts = { caller: $('optCaller').checked, autoConfirm: $('optAutoConfirm').checked, askDarts: $('optAskDarts').checked, fx: $('optFx').checked };
   store.set('opts', opts);
   if ($('optAuto').checked) mode = 'auto';
   if (slots.some((x) => x.type === 'online')) return startOnlineHost(cfg, slots[0]);
@@ -330,6 +347,7 @@ function renderPlayers() {
   const bestT = (m, better) => { const r = tr.filter((t) => t.mode === m); return r.length ? r.reduce((a, b) => (better(b.score, a.score) ? b : a)).score : null; };
   const atc = bestT('atc', (a, b) => a < b), bobs = bestT('bobs', (a, b) => a > b), co = bestT('co', (a, b) => a > b);
   $('pdetail').innerHTML = `<div class="pdhead"><i class="av big" style="background:${p.color}">${esc(p.name[0])}</i><h2>${esc(p.name)}</h2>
+    <label class="favsel">Lieblingsdoppel <select id="pdFav">${[['', 'automatisch'], ...[20, 16, 8, 18, 12, 10, 4, 6, 14, 2, 3, 5, 7, 9, 11, 13, 15, 17, 19, 1].map((n) => [n, 'D' + n]), [25, 'Bull']].map(([v, t]) => `<option value="${v}" ${String(p.fav || '') === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <button class="ghost" id="pdRename">Umbenennen</button><button class="danger" id="pdDel">Löschen</button></div>
     <div class="kpis">${kpiHtml(s)}</div>
     <div class="dashgrid">
@@ -340,6 +358,7 @@ function renderPlayers() {
     </div>
     <article class="card"><h3>Alle Spiele</h3>${recentHtml(history().filter((r) => r.pid === p.id).reverse())}</article>`;
   trendSVG($('pdTrend'), s.trend);
+  $('pdFav').onchange = (e) => { setPlayerFav(p.id, e.target.value); toast('Checkout-Wege nutzen jetzt ' + (e.target.value ? e.target.selectedOptions[0].text : 'die Standard-Doppel')); };
   $('pdRename').onclick = () => modal(`<h2>Umbenennen</h2><input id="rnName" maxlength="18" value="${esc(p.name)}"><div class="actions"><button class="ghost" id="rnNo">Abbrechen</button><button class="primary" id="rnOk">Speichern</button></div>`, () => {
     $('rnNo').onclick = closeModal; $('rnOk').onclick = () => { renamePlayer(p.id, $('rnName').value); closeModal(); renderPlayers(); };
   });
@@ -418,7 +437,8 @@ function render() {
     const active = i === st.current && !st.over;
     let rest = p.rest, dartsLeft = 3;
     if (active && tv) { rest = tv.bust ? p.rest : p.rest - tv.total; dartsLeft = 3 - turn.length; }
-    const routes = rest <= 180 && dartsLeft > 0 ? checkouts(rest, dartsLeft, S.out, 2) : [];
+    const fav = S.players[i].pid ? player(S.players[i].pid)?.fav || 0 : 0;
+    const routes = rest <= 180 && dartsLeft > 0 ? checkouts(rest, dartsLeft, S.out, 2, fav) : [];
     let routeHtml;
     if (!p.opened && S.in === 'double') routeHtml = '<span class="none">Double zum Starten</span>';
     else if (routes.length) routeHtml = routes[0].darts.map((d) => `<span class="${d.m === 2 ? 'd' : ''}">${label(d)}</span>`).join('');
@@ -595,8 +615,9 @@ function commitVisit(v, fromRemote) {
   saveMatch();
   lastCommit = Date.now();
   if (v.bust) say('Überworfen'); else if (v.total === 180) say('Hundertachtzig!'); else if (!v.finish) say(String(v.total));
+  const card = document.querySelector(`.pl[data-i="${v.p}"]`);
   render();
-  document.querySelector('.pl.active')?.classList.add('flash');
+  visitFx(v, document.querySelector(`.pl[data-i="${v.p}"]`) || card);
   if (v.finish) {
     if (st.over) { say(`Game shot and the match. ${name}`); setTimeout(showWinner, 600); return; }
     say(`Game shot. Leg für ${name}`); toast(`Leg für ${name} – ${v.total} gecheckt!`);
@@ -694,12 +715,33 @@ $('sheetBtn').onclick = () => {
   }).reverse().join('');
   modal(`<h2>Spielverlauf</h2>${legs}<div class="actions"><button class="primary" id="shClose">Schließen</button></div>`, () => ($('shClose').onclick = closeModal));
 };
+// visual + haptic feedback for a visit (can be switched off in the game settings)
+function visitFx(v, el) {
+  if (!el) return;
+  const cls = !opts.fx ? 'flash' : v.bust ? 'fx-bust' : v.finish ? 'fx-finish' : v.total === 180 ? 'fx-180' : v.total >= 100 ? 'fx-ton' : 'flash';
+  el.classList.remove('flash', 'fx-bust', 'fx-finish', 'fx-180', 'fx-ton'); void el.offsetWidth; el.classList.add(cls);
+  if (opts.fx && (v.total === 180 || (v.finish && v.total >= 100))) {
+    const b = document.createElement('div'); b.className = 'fx-burst'; b.textContent = v.finish ? `${v.total} Checkout!` : '180!';
+    el.appendChild(b); setTimeout(() => b.remove(), 1800);
+  }
+  if (opts.fx && navigator.vibrate) try { navigator.vibrate(v.bust ? [60, 60, 60] : v.total === 180 || v.finish ? [40, 40, 120] : 15); } catch {}
+}
+// how this match compares with the player's earlier games
+function formLine(i) {
+  const sp = match.settings.players[i], p = st.players[i];
+  if (!sp.pid || !p.stats.darts) return '';
+  const prev = history().filter((r) => r.pid === sp.pid && r.mid !== match.id && r.darts > 0);
+  if (prev.length < 3) return '';
+  const pd = prev.reduce((a, r) => a + r.darts, 0), pp = prev.reduce((a, r) => a + r.points, 0);
+  const diff = avg(p.stats) - (pp / pd) * 3;
+  return `<p class="form ${diff >= 0 ? 'up' : 'down'}">${esc(p.name)}: Ø ${fmt(avg(p.stats), 2)}, das sind ${fmt(Math.abs(diff), 1)} ${diff >= 0 ? 'über' : 'unter'} deinem Schnitt</p>`;
+}
 function showWinner() {
   saveStats(true);
   const w = st.players[st.winner];
   const score = st.settings.sets ? st.players.map((p) => p.sets).join(' : ') + ' Sets' : st.players.map((p) => p.legs).join(' : ') + ' Legs';
   const solo = st.players.length === 1;
-  modal(`<div class="winner"><h2>${solo ? 'Geschafft!' : 'Spiel vorbei'}</h2><div class="big">${esc(w.name)}</div><p>${solo ? `${w.stats.darts} Darts · Average ${fmt(avg(w.stats), 2)}` : 'gewinnt ' + score}</p></div>${statsTable()}
+  modal(`<div class="winner"><h2>${solo ? 'Geschafft!' : 'Spiel vorbei'}</h2><div class="big">${esc(w.name)}</div><p>${solo ? `${w.stats.darts} Darts · Average ${fmt(avg(w.stats), 2)}` : 'gewinnt ' + score}</p>${st.players.map((_, i) => formLine(i)).join('')}</div>${statsTable()}
     <div class="actions"><button class="ghost" id="wHome">Neues Spiel</button><button class="primary" id="wRematch">Revanche</button></div>`, () => {
     $('wHome').onclick = () => { closeModal(); show('home'); };
     $('wRematch').onclick = () => {

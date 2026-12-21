@@ -234,8 +234,6 @@ input[type=number],input:not([type]),select{min-height:46px;border-radius:12px;b
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* ===== v2: bigger input, colours, dashboard, accounts, training ===== */
-nav.scrollnav{overflow-x:auto;scrollbar-width:none;max-width:72vw}
-nav.scrollnav::-webkit-scrollbar{display:none}
 .nav{white-space:nowrap}
 /* keypad bigger */
 .keypad{gap:10px}
@@ -390,10 +388,6 @@ nav.scrollnav::-webkit-scrollbar{display:none}
 .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
 @media (max-width:640px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis .kpi b{font-size:34px}}
 .nav,.brand{flex:none}
-@media (max-width:640px){
-  .top{flex-wrap:wrap;row-gap:2px}
-  nav.scrollnav{max-width:100%;width:100%;order:3}
-}
 /* v3: minimal per-dart pad */
 #pane-darts{display:flex;flex-direction:column;gap:10px}
 #pane-darts .mult{grid-template-columns:1fr 1fr;gap:10px;margin:0}
@@ -555,3 +549,101 @@ body.tvremote .tvexit{display:none}
 .danger.small{font-size:14px}
 #bkUndo:not(:empty){margin-top:8px}
 @media (max-width:640px){.trashrow{grid-template-columns:auto 1fr}.trashrow button{grid-column:span 1}}
+/* ---------- main navigation: top on wide screens, bottom tab bar on phones/portrait ---------- */
+.mainnav{display:flex;gap:4px;align-items:center}
+.mainnav .nav{display:flex;align-items:center;gap:8px;position:relative}
+.mainnav .nav svg{flex:none;opacity:.85}
+.mainnav .nav.open{background:var(--panel2);color:var(--ink)}
+.mainnav .dot{position:static;display:inline-block;vertical-align:middle;margin-left:4px}
+.morepanel{position:fixed;z-index:20;right:10px;top:calc(60px + var(--safe-t));width:min(340px,calc(100vw - 20px));background:#121a16;border:1px solid var(--line);border-radius:18px;padding:8px;box-shadow:0 18px 50px rgba(0,0,0,.55);display:grid;gap:4px}
+.morepanel.hidden{display:none}
+.moreitem{display:grid;text-align:left;padding:10px 12px;border-radius:12px;min-height:52px}
+.moreitem:hover,.moreitem:active{background:var(--panel2)}
+.moreitem b{font-size:17px}
+.moreitem small{color:var(--mute);font-size:13px}
+@media (max-width:760px),(orientation:portrait) and (max-width:1024px){
+  .top{flex-wrap:nowrap}
+  .mainnav{position:fixed;left:0;right:0;bottom:0;z-index:15;justify-content:space-around;gap:0;background:#0a0f0c;border-top:1px solid var(--line);padding:4px 4px calc(4px + var(--safe-b))}
+  .mainnav .nav{flex:1;flex-direction:column;gap:2px;min-height:54px;padding:4px 2px;font-size:12px;border-radius:12px}
+  .mainnav .nav span{white-space:nowrap}
+  .mainnav .nav.on{color:var(--red);background:transparent}
+  body{padding-bottom:calc(66px + var(--safe-b))}
+  .morepanel{top:auto;bottom:calc(70px + var(--safe-b))}
+  .toast{bottom:calc(80px + var(--safe-b))}
+  .startbar{bottom:calc(68px + var(--safe-b))}
+  /* in a running game the whole screen belongs to the scoreboard and keypad */
+  body[data-screen=game] .mainnav,body[data-screen=tvScr] .mainnav,body[data-screen=remote] .mainnav{display:none}
+  body[data-screen=game],body[data-screen=tvScr],body[data-screen=remote]{padding-bottom:0}
+}
+body[data-screen=remote] .mainnav{display:none}
+/* start screen extras */
+.homemini{margin:16px 0 0}
+.homemini:empty{display:none}
+.minikpis{display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px 18px}
+.minikpis span{display:grid;color:var(--mute);font-size:13px}
+.minikpis b{font:800 30px/1 var(--num);color:var(--ink)}
+.minikpis em{margin-left:auto;font-style:normal;color:var(--gold);font-weight:700}
+.welcome{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px 18px}
+.welcome h2{margin:0 0 6px;font:800 26px var(--num)}
+.welcome ol{margin:0;padding-left:20px;display:grid;gap:6px}
+.linkbtn{color:var(--gold);font-weight:700;text-decoration:underline;padding:0;min-height:0}
+.toast{pointer-events:none;visibility:hidden;transition:transform .25s,visibility 0s .25s}.toast.show{visibility:visible;transition:transform .25s}
+
+/* ---------- phone portrait game: scoreboard compact, keypad always fully visible ---------- */
+@media (max-width:640px){
+  body[data-screen=game] #game{min-height:0;height:calc(100dvh - 57px - var(--safe-t));display:flex;flex-direction:column;gap:6px;padding:6px 8px calc(6px + var(--safe-b));overflow:hidden}
+  #game .score{flex:none;gap:6px}
+  #game .pl{padding:6px 10px 6px;border-radius:14px}
+  #game .pl .rest{font-size:clamp(50px,16vw,72px)!important;margin:0;letter-spacing:-1px}
+  #game .score.n1 .pl .rest{font-size:clamp(60px,20vw,84px)!important}
+  #game .route{min-height:26px;gap:4px}
+  #game .route span{font-size:15px;padding:2px 8px}
+  #game .route.alt{display:none}
+  #game .pl .stats{margin-top:4px;padding-top:4px;font-size:11px}
+  #game .pl .stats b{font-size:16px}
+  #game .legline{display:none}
+  #game .turnbar{flex:none;flex-wrap:nowrap;gap:6px}
+  #game .slots{gap:4px}
+  #game .slot{min-width:46px;height:38px;font-size:18px;padding:0 6px;border-radius:10px}
+  #game .turnactions{gap:4px;flex-wrap:nowrap}
+  #game .turnactions button{min-height:38px;padding:0 8px;font-size:13px}
+  #game #tvBtn{display:none}
+  #game .inputs{flex:1;min-height:0;padding:6px;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;gap:6px}
+  #game .tabs button{min-height:34px;font-size:14px}
+  #game .pane:not(.hidden){flex:1;min-height:0;display:flex;flex-direction:column}
+  #pane-total .keypadwrap{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;height:auto}
+  #game .display{order:1;min-height:44px;padding:2px 12px}
+  #game .display span{font-size:34px}
+  #game .quick{order:2;display:flex;overflow-x:auto;gap:6px;scrollbar-width:none;flex:none}
+  #game .quick::-webkit-scrollbar{display:none}
+  #game .quick button{flex:none;min-height:42px;min-width:56px;font-size:20px;border-radius:10px}
+  #game .quick .co,#game .quick .nos{min-width:auto;padding:0 12px;font-size:15px}
+  #game .keypad{order:3;flex:1;min-height:0;grid-auto-rows:minmax(0,1fr);gap:6px}
+  #game .keypad button{min-height:0;height:auto;font-size:30px;border-radius:12px}
+  #game #undoBtn .lbl{display:none}
+  #game #undoBtn{font-size:20px;min-width:44px}
+  #game .botthink{bottom:auto;top:34px;right:10px;font-size:11px}
+  #pane-darts{overflow:hidden;gap:6px}
+  #pane-darts .mult{gap:6px}
+  #pane-darts .mult button{min-height:48px;font-size:24px;border-radius:12px}
+  #pane-darts .nums{grid-auto-rows:minmax(0,1fr);gap:6px;min-height:0}
+  #pane-darts .nums button{font-size:24px;border-radius:12px}
+  .bottom2{gap:6px}
+  .bottom2 button{min-height:50px;font-size:24px;border-radius:12px}
+}
+/* ---------- visit effects ---------- */
+.pl.fx-bust{animation:fxbust .7s}
+@keyframes fxbust{0%,40%{background:#6b1518;border-color:#ff4d4f}20%,60%{transform:translateX(-5px)}30%,70%{transform:translateX(5px)}100%{transform:none}}
+.pl.fx-ton{animation:fxton 1s}
+@keyframes fxton{0%{background:#1f3550;border-color:#5aa0ff}100%{}}
+.pl.fx-180{animation:fx180 1.6s}
+@keyframes fx180{0%,30%{background:#4a3a0c;border-color:var(--gold);box-shadow:0 0 40px #f2c14e88}100%{}}
+.pl.fx-finish{animation:fxfin 1.4s}
+@keyframes fxfin{0%,30%{background:#12432a;border-color:#3ddc84;box-shadow:0 0 40px #3ddc8466}100%{}}
+.fx-burst{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);font:800 clamp(40px,9vw,110px)/1 var(--num);color:var(--gold);text-shadow:0 4px 30px #000;pointer-events:none;animation:burst 1.8s forwards;white-space:nowrap}
+@keyframes burst{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}15%{opacity:1;transform:translate(-50%,-50%) scale(1.1)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-80%) scale(1)}}
+.winner .form{margin:4px 0;font-weight:700}
+.winner .form.up{color:#6fe3a0}.winner .form.down{color:#ffb3b3}
+.favsel{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px;margin-left:auto}
+.favsel select{min-height:40px}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
