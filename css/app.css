@@ -148,8 +148,8 @@ input[type=number],input:not([type]),select{min-height:46px;border-radius:12px;b
 .status.ok{color:#7be0a2}
 .status.err{color:#ff9a9a}
 .qr{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:#0b100d;text-align:center}
-.qr #qr{background:#fff;padding:8px;border-radius:10px;line-height:0}
-.qr #qr img,.qr #qr svg{width:min(190px,42vw);height:auto}
+.qr .qrc{background:#fff;padding:8px;border-radius:10px;line-height:0}
+.qr .qrc img,.qr .qrc svg{width:min(190px,42vw);height:auto}
 .qr p{margin:0;color:var(--mute)}
 .qr b{font:800 26px var(--num);color:var(--ink);letter-spacing:3px}
 .tips{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px 18px;margin-top:14px}
@@ -767,3 +767,10 @@ body[data-screen=remote] .mainnav{display:none}
   .pcbig{font-size:48px}
 }
 .toast.show{pointer-events:auto}
+
+.camcard h2{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.camcard .use{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:14px;color:var(--mute);cursor:pointer}
+.camcard .use input{width:22px;height:22px;accent-color:#22a05a}
+.camcard.off .vid,.camcard.off .row,.camcard.off .hint{display:none}
+.linkbtn{background:none;border:0;color:inherit;text-decoration:underline;padding:0;cursor:pointer;font:inherit}
+.angok{color:#7be0a2}.angwarn{color:#ffc66b}

@@ -887,7 +887,10 @@ export function camGeom(Hi, W, H) {
   // how well a real (pinhole) camera explains the calibration; near-affine views give no usable 3-D direction
   const ortho = Math.abs(r1[0] * r2[0] + r1[1] * r2[1] + r1[2] * r2[2]), ratio = lam / l2;
   const ok = fs.length > 0 && ortho < 0.15 && ratio > 0.85 && ratio < 1.18;
-  return { ok, M, c3, W, H, f, ortho, ratio, nf: fs.length };
+  // viewing angle: between the board normal and the line of sight to the bull (0° = straight from the front)
+  const n3 = Math.hypot(...r3) || 1, t = [M[2] / f, M[5] / f, M[8]], tn = Math.hypot(...t) || 1;
+  const tilt = Math.acos(Math.min(1, Math.abs(r3[0] * t[0] + r3[1] * t[1] + r3[2] * t[2]) / (n3 * tn))) * 180 / Math.PI;
+  return { ok, M, c3, W, H, f, ortho, ratio, nf: fs.length, tilt };
 }
 export function geoProj(G, x, y, z) {
   const M = G.M, c = G.c3, w = M[6] * x + M[7] * y + M[8] + z * c[2];
@@ -898,4 +901,14 @@ export function geoToBoard(G, u, v, z) {
   const A = [[M[0], M[1], M[2] + z * c[0]], [M[3], M[4], M[5] + z * c[1]], [M[6], M[7], M[8] + z * c[2]]];
   const r = solve(A, [u - G.W / 2, v - G.H / 2, 1]);
   return r ? { x: r[0] / r[2], y: r[1] / r[2] } : { x: 0, y: 0 };
+}
+
+// How well a camera is placed for spotting darts: seen from the side the dart stands out against the board.
+export function viewAngle(cal, W, H) {
+  const G = camGeom(cal.Hi, W, H);
+  if (!G.ok) return null;
+  const a = Math.round(G.tilt);
+  if (a < 30) return { a, ok: false, text: `Blickwinkel ${a}° · zu frontal. Kamera weiter zur Seite und flacher stellen.` };
+  if (a > 80) return { a, ok: false, text: `Blickwinkel ${a}° · sehr flach. Etwas mehr von vorne filmen, damit das Board gut erkannt wird.` };
+  return { a, ok: true, text: `Blickwinkel ${a}° · gut${a < 45 ? ' (noch flacher von der Seite wäre genauer)' : ''}` };
 }

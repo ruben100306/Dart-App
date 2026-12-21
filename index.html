@@ -27,7 +27,7 @@
     <button id="navMore" class="nav"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg><span>Mehr <i id="camDot" class="dot"></i></span></button>
   </nav>
   <div id="morePanel" class="morepanel hidden" role="menu">
-    <button id="navCams" class="moreitem" role="menuitem"><b>📷 Kameras</b><small>Autoscore: Kamera und Handy koppeln</small></button>
+    <button id="navCams" class="moreitem" role="menuitem"><b>📷 Kameras</b><small>Autoscore: Kameras und Handys koppeln</small></button>
     <button id="navModel" class="moreitem" role="menuitem"><b>🎯 KI-Training</b><small>Autoscore: Erkennung trainieren</small></button>
     <button id="dOnline" class="moreitem" role="menuitem"><b>🌐 Online spielen</b><small>Duell per Link gegen einen Freund</small></button>
     <button id="dTv" class="moreitem" role="menuitem"><b>📺 TV-Ansicht</b><small>Spielstand auf dem Fernseher</small></button>
@@ -255,10 +255,34 @@
 
 <!-- ============ CAMERAS ============ -->
 <main id="cams" class="screen hidden">
-  <section class="hero"><h1>Kameras</h1><p class="sub">Eine Kamera reicht, zwei sind genauer. Das Handy wird über den QR-Code zur zweiten Kamera.</p></section>
+  <section class="hero"><h1>Kameras</h1><p class="sub">Am genauesten: zwei Handys links und rechts vom Board, das Tablet steuert. Mit dem Schalter „benutzen“ legst du fest, welche Kameras zählen.</p></section>
   <div class="camgrid">
-    <article class="camcard">
-      <h2>Kamera 1 · dieses Gerät</h2>
+    <article class="camcard" id="cardremote">
+      <h2>Handy 1 · links <label class="use"><input type="checkbox" data-use="remote"> benutzen</label></h2>
+      <div class="vid"><video id="vRemote" playsinline muted></video><canvas class="ov" id="ovRemote"></canvas>
+        <div class="qr" id="qrBox"><div class="qrc" id="qr"></div><p>Mit Handy 1 scannen<br><b class="pcode"></b></p></div>
+      </div>
+      <div class="row">
+        <button id="copyLink" class="ghost">Link kopieren</button>
+        <button id="calRemote" class="ghost">Kalibrieren</button>
+      </div>
+      <div class="row"><span class="status" id="stRemote">wartet</span></div>
+      <p class="hint small" id="angRemote"></p>
+    </article>
+    <article class="camcard" id="cardremote2">
+      <h2>Handy 2 · rechts <label class="use"><input type="checkbox" data-use="remote2"> benutzen</label></h2>
+      <div class="vid"><video id="vRemote2" playsinline muted></video><canvas class="ov" id="ovRemote2"></canvas>
+        <div class="qr" id="qrBox2"><div class="qrc" id="qr2"></div><p>Mit Handy 2 scannen<br><b class="pcode"></b></p></div>
+      </div>
+      <div class="row">
+        <button id="copyLink2" class="ghost">Link kopieren</button>
+        <button id="calRemote2" class="ghost">Kalibrieren</button>
+      </div>
+      <div class="row"><span class="status" id="stRemote2">wartet</span></div>
+      <p class="hint small" id="angRemote2"></p>
+    </article>
+    <article class="camcard" id="cardlocal">
+      <h2>Tablet-Kamera <label class="use"><input type="checkbox" data-use="local"> benutzen</label></h2>
       <div class="vid"><video id="vLocal" playsinline muted></video><canvas class="ov" id="ovLocal"></canvas></div>
       <div class="row">
         <select id="camSelect" aria-label="Kamera wählen"></select>
@@ -269,27 +293,16 @@
         <button id="calLocal" class="ghost">Kalibrieren</button>
         <span class="status" id="stLocal">aus</span>
       </div>
-    </article>
-    <article class="camcard">
-      <h2>Kamera 2 · Handy</h2>
-      <div class="vid"><video id="vRemote" playsinline muted></video><canvas class="ov" id="ovRemote"></canvas>
-        <div class="qr" id="qrBox"><div id="qr"></div><p>Mit dem Handy scannen<br><b id="pairCode"></b></p></div>
-      </div>
-      <div class="row">
-        <button id="copyLink" class="ghost">Link kopieren</button>
-        <button id="newCode" class="ghost">Neuer Code</button>
-        <button id="calRemote" class="ghost">Kalibrieren</button>
-      </div>
-      <div class="row"><span class="status" id="stRemote">wartet</span></div>
-      <p class="hint small" id="pairLink"></p>
+      <p class="hint small" id="angLocal"></p>
     </article>
   </div>
+  <p class="hint small">Kopplungs-Code <b id="pairCode"></b> · <button id="newCode" class="linkbtn">Neuen Code erzeugen</button> <span id="pairLink"></span></p>
   <section class="tips">
     <h2>So klappt die Erkennung</h2>
     <ol>
       <li>Kamera starten: Die App sucht die Scheibe selbst und kalibriert sich automatisch. Das ganze Board muss im Bild sein, die 20 oben.</li>
       <li>Verrutscht das Tablet oder Handy, merkt die App das und justiert selbst nach. Du musst nicht neu kalibrieren.</li>
-      <li>Am genauesten: zwei Kameras von links und rechts (Tablet + Handy). Dann trifft die App die Spitze auch, wenn sie verdeckt ist.</li>
+      <li>Am genauesten: zwei Handys quer, links und rechts neben dem Board, eher flach von der Seite. Das ganze Board soll das Bild füllen. Nach dem Kalibrieren zeigt die App, ob der Winkel passt.</li>
       <li>Gleichmäßiges Licht, möglichst ein Ring-Licht. Unter „KI-Training“ ein paar Runden werfen und Fehler antippen, dann lernt die Erkennung deinen Aufbau.</li>
     </ol>
     <label class="slider">Empfindlichkeit (wird automatisch angepasst)
@@ -340,7 +353,7 @@
     <button id="rStart" class="primary big">Kamera starten</button>
     <button id="rFlip" class="ghost">Kamera wechseln</button>
   </div>
-  <p class="hint">Handy fest aufstellen und das Board ganz ins Bild nehmen. Bildschirm bleibt an, solange diese Seite offen ist.</p>
+  <p class="hint">Handy quer und fest neben das Board stellen, eher flach von der Seite. Das ganze Board soll das Bild füllen. Der Bildschirm bleibt an, solange diese Seite offen ist.</p>
 </main>
 
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="sheet" id="sheet"></div></div>

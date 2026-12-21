@@ -2,7 +2,7 @@ import { boardSVG, svgPointToBoard, segmentAt, label, val, MISS, R, ORDER, segme
 import { checkouts, minDarts } from './checkout.js';
 import { newMatch, replay, addVisit, undo, visitFromDarts, visitFromTotal, avg, avgF9, legAvg, setAvg } from './game.js';
 import { LEVELS, levelById, botDart } from './bot.js';
-import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration, fitFromTaps } from './vision.js';
+import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration, fitFromTaps, viewAngle } from './vision.js';
 import { Learner } from './learn.js';
 import { pairCode, newPairCode, remoteUrl, PairHost, PairClient, TvClient, OnlineHost, OnlineGuest, onlineCode } from './pair.js';
 import { players, player, createPlayer, renamePlayer, setPlayerFav, deletePlayer, history, activeHistory, trainings, addHistory, addTraining, recordsFromMatch, summary, heatmapSVG } from './profiles.js';
@@ -825,9 +825,28 @@ function openPicker({ pos, title = 'Treffer', allowDelete = false } = {}) {
 // CAMERAS & AUTOSCORE
 // =====================================================================
 const cams = {
-  local: { id: 'local', name: 'Kamera 1', video: $('vLocal'), ov: $('ovLocal'), st: $('stLocal'), stream: null, det: new Detector(), hits: [] },
-  remote: { id: 'remote', name: 'Handy', video: $('vRemote'), ov: $('ovRemote'), st: $('stRemote'), stream: null, det: new Detector(), hits: [] },
+  remote: { id: 'remote', slot: 1, name: 'Handy 1', video: $('vRemote'), ov: $('ovRemote'), st: $('stRemote'), ang: $('angRemote'), qr: $('qrBox'), stream: null, det: new Detector(), hits: [] },
+  remote2: { id: 'remote2', slot: 2, name: 'Handy 2', video: $('vRemote2'), ov: $('ovRemote2'), st: $('stRemote2'), ang: $('angRemote2'), qr: $('qrBox2'), stream: null, det: new Detector(), hits: [] },
+  local: { id: 'local', name: 'Tablet', video: $('vLocal'), ov: $('ovLocal'), st: $('stLocal'), ang: $('angLocal'), stream: null, det: new Detector(), hits: [] },
 };
+const phones = [cams.remote, cams.remote2];
+// which cameras count (switch "benutzen" on each card); the tablet camera can be switched off when two phones film
+const camUse = { local: true, remote: true, remote2: true, ...store.get('camUse', {}) };
+for (const c of Object.values(cams)) c.use = camUse[c.id] !== false;
+function syncUse() {
+  for (const c of Object.values(cams)) {
+    const box = document.querySelector(`[data-use="${c.id}"]`); if (box) box.checked = c.use;
+    $('card' + c.id)?.classList.toggle('off', !c.use);
+  }
+}
+document.querySelectorAll('[data-use]').forEach((box) => box.addEventListener('change', () => {
+  const c = cams[box.dataset.use]; c.use = box.checked; camUse[c.id] = c.use; store.set('camUse', camUse);
+  if (!c.use && c.id === 'local') stopLocal();
+  if (c.use) c.det.resetReference();
+  syncUse(); renderCamStrip(); ensureDetecting();
+  toast(`${c.name}: ${c.use ? 'wird benutzt' : 'wird nicht benutzt'}`);
+}));
+syncUse();
 for (const c of Object.values(cams)) {
   const pts = store.get('cal.' + c.id, null);
   if (pts) { c.cal = calibrationMatrices(pts); c.calPts = pts; c.calScore = store.get('calq.' + c.id, null); c.det.setCalibration(c.cal); }
@@ -838,7 +857,7 @@ function syncSensitivity() {
   $('sens').value = Math.round(learner.cam('local').sensitivity * 100);
 }
 $('sens').oninput = (e) => { for (const c of Object.values(cams)) { learner.cam(c.id).sensitivity = e.target.value / 100; } learner.save(); syncSensitivity(); };
-const activeCams = () => Object.values(cams).filter((c) => c.stream && c.cal);
+const activeCams = () => Object.values(cams).filter((c) => c.use && c.stream && c.cal);
 function setCamStatus(c, txt, cls = '') { c.st.textContent = txt; c.st.className = 'status ' + cls; $('camDot').classList.toggle('on', Object.values(cams).some((x) => x.stream)); }
 
 async function listCams() {
@@ -868,6 +887,7 @@ $('camStart').onclick = startLocal;
 $('camStop').onclick = stopLocal;
 $('calLocal').onclick = () => calibrate(cams.local);
 $('calRemote').onclick = () => calibrate(cams.remote);
+$('calRemote2').onclick = () => calibrate(cams.remote2);
 
 // --- pairing (host) ---
 let host = null;
@@ -875,25 +895,31 @@ function startHost() {
   host?.destroy();
   const code = pairCode();
   $('pairCode').textContent = code;
-  const url = remoteUrl(code);
-  $('pairLink').textContent = url;
-  try {
-    const q = qrcode(0, 'M'); q.addData(url); q.make();
-    $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
-  } catch { $('qr').textContent = 'QR nicht verfügbar'; }
+  document.querySelectorAll('.pcode').forEach((e) => { e.textContent = code; });
+  for (const c of phones) {
+    try {
+      const q = qrcode(0, 'M'); q.addData(remoteUrl(code, c.slot)); q.make();
+      c.qr.querySelector('.qrc').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    } catch { c.qr.querySelector('.qrc').textContent = 'QR nicht verfügbar'; }
+  }
+  const dropPhone = (c) => { c.stream = null; c.peer = null; c.video.srcObject = null; c.qr.classList.remove('hidden'); setCamStatus(c, 'getrennt · wartet'); renderCamStrip(); };
   host = new PairHost(code, {
     onTv: (conn) => onTvConnected(conn),
-    onStream: async (s) => {
-      const c = cams.remote; c.stream = s; c.video.srcObject = s; await c.video.play().catch(() => {});
-      $('qrBox').classList.add('hidden'); c.det.resetReference();
+    onStream: async (s, peerId, slot) => {
+      // the phone says which slot it is (from its QR code); old links without slot take the first free one
+      const c = slot === 2 ? cams.remote2 : slot === 1 ? cams.remote : (phones.find((x) => !x.stream) || cams.remote);
+      c.stream = s; c.peer = peerId; c.video.srcObject = s; await c.video.play().catch(() => {});
+      c.qr.classList.add('hidden'); c.det.resetReference();
       setCamStatus(c, c.cal ? 'verbunden · kalibriert' : 'verbunden · bitte kalibrieren', c.cal ? 'ok' : '');
-      toast('Handy-Kamera verbunden'); ensureDetecting(); renderCamStrip(); refreshTvStreams(); autoSetupCam(c);
+      toast(`${c.name} verbunden`); ensureDetecting(); renderCamStrip(); refreshTvStreams(); autoSetupCam(c);
     },
-    onClose: () => { const c = cams.remote; c.stream = null; c.video.srcObject = null; $('qrBox').classList.remove('hidden'); setCamStatus(c, 'getrennt · wartet'); renderCamStrip(); },
-    onStatus: (k, msg) => { if (!cams.remote.stream || k === 'connected') setCamStatus(cams.remote, msg, k === 'error' ? 'err' : k === 'connected' ? 'ok' : ''); },
+    onClose: (peerId) => { for (const c of phones) if (c.peer === peerId) dropPhone(c); },
+    onStatus: (k, msg) => { for (const c of phones) if (!c.stream) setCamStatus(c, msg, k === 'error' ? 'err' : ''); },
   });
 }
-$('copyLink').onclick = () => navigator.clipboard?.writeText(remoteUrl(pairCode())).then(() => toast('Link kopiert'), () => toast(remoteUrl(pairCode())));
+const copyUrl = (slot) => { const u = remoteUrl(pairCode(), slot); navigator.clipboard?.writeText(u).then(() => toast('Link kopiert'), () => toast(u)); };
+$('copyLink').onclick = () => copyUrl(1);
+$('copyLink2').onclick = () => copyUrl(2);
 $('newCode').onclick = () => { newPairCode(); startHost(); };
 
 function renderCams() {
@@ -1024,7 +1050,7 @@ function drawOverlay(c) {
 }
 // small camera previews inside the autoscore pane (they mirror the camera streams)
 function renderCamStrip() {
-  const list = Object.values(cams).filter((c) => c.stream);
+  const list = Object.values(cams).filter((c) => c.use && c.stream);
   $('camStrip').innerHTML = list.length ? list.map((c) => `<div class="vid"><video data-c="${c.id}" playsinline muted autoplay></video><canvas class="ov" data-c="${c.id}"></canvas><span class="label">${esc(c.name)}${c.cal ? '' : ' · nicht kalibriert'}</span></div>`).join('')
     : `<div class="hint">Keine Kamera aktiv. Öffne <b>Kameras</b> oben, starte die Kamera und kalibriere sie.</div>`;
   $('camStrip').querySelectorAll('video').forEach((v) => { v.srcObject = cams[v.dataset.c].stream; v.play().catch(() => {}); });
@@ -1050,7 +1076,15 @@ function applyCal(c, pts, score, resetRef = true) {
   c.cal = m; c.calPts = pts; store.set('cal.' + c.id, pts);
   if (score != null) { c.calScore = score; store.set('calq.' + c.id, +score.toFixed(3)); }
   c.det.updateCalibration(m, resetRef); c.lost = 0;
+  showAngle(c);
   return true;
+}
+// after calibrating: is the camera placed well (from the side, not straight from the front)?
+function showAngle(c) {
+  if (!c.ang) return;
+  const v = c.cal && c.video.videoWidth ? viewAngle(c.cal, c.video.videoWidth, c.video.videoHeight) : null;
+  c.ang.textContent = v ? v.text : '';
+  c.ang.className = 'hint small ' + (v ? (v.ok ? 'angok' : 'angwarn') : '');
 }
 // why: 'idle' (regular check), 'clear' (big change: darts pulled or camera moved), 'start'
 function trackCam(c, why) {
@@ -1082,6 +1116,7 @@ function autoSetupCam(c, tries = 0) {
   setTimeout(() => {
     if (c.calPts) {
       const r = trackCam(c, 'start');
+      showAngle(c);
       setCamStatus(c, r.ok ? (r.moved ? 'läuft · Kalibrierung automatisch angepasst' : 'läuft · kalibriert') : 'Scheibe nicht gefunden · bitte kalibrieren', r.ok ? 'ok' : 'err');
     } else {
       const f = findBoard(c.video);
@@ -1348,7 +1383,7 @@ function renderModel(statsOnly) {
     ? 'Die Erkennung lernt aus jedem Dart, den du bestätigst oder korrigierst: im Spiel und hier im Training. Nach etwa 50 bis 100 Darts merkst du den Unterschied deutlich.'
     : `Gelernt aus ${s.total} Darts. Korrekturen zählen stärker als Bestätigungen. Das Modell bleibt auf diesem Gerät gespeichert.`;
   $('mCurve').innerHTML = s.curve.length ? s.curve.map((a, i) => `<i style="height:${Math.max(2, a * 100)}%" title="Block ${i + 1}: ${Math.round(a * 100)} %"></i>`).join('') : '<p class="hint">Noch keine Daten. Spiele mit Autoscore, dann wächst hier die Kurve.</p>';
-  $('mCams').innerHTML = s.cams.length ? s.cams.map((c) => `<div class="camrow"><div><b>${c.id === 'local' ? 'Kamera 1' : 'Handy'}</b><span>Kamera</span></div><div><b>${c.samples}</b><span>Beispiele</span></div><div><b>${fmt(c.err)} mm</b><span>Restfehler</span></div><div><b>${Math.round(c.sensitivity * 100)}</b><span>Empfindlichkeit</span></div><div><b>${c.misses} / ${c.phantoms}</b><span>Verpasst / Fehlalarme</span></div></div>`).join('') : '<p class="hint">Noch keine Kameradaten.</p>';
+  $('mCams').innerHTML = s.cams.length ? s.cams.map((c) => `<div class="camrow"><div><b>${esc(cams[c.id]?.name || c.id)}</b><span>Kamera</span></div><div><b>${c.samples}</b><span>Beispiele</span></div><div><b>${fmt(c.err)} mm</b><span>Restfehler</span></div><div><b>${Math.round(c.sensitivity * 100)}</b><span>Empfindlichkeit</span></div><div><b>${c.misses} / ${c.phantoms}</b><span>Verpasst / Fehlalarme</span></div></div>`).join('') : '<p class="hint">Noch keine Kameradaten.</p>';
 }
 $('mExport').onclick = () => {
   const data = learner.export();
@@ -1374,7 +1409,8 @@ async function remoteMode(code) {
   document.querySelector('.top nav').classList.add('hidden');
   show('remote');
   let facing = 'environment', stream = null, client = null;
-  const status = (k, msg) => { $('rStatus').textContent = msg; $('rStatus').style.color = k === 'error' ? '#ff9a9a' : k === 'connected' ? '#7be0a2' : ''; };
+  const slot = params.get('slot') === '2' ? 2 : 1, who = slot === 2 ? 'Handy 2 (rechts)' : 'Handy 1 (links)';
+  const status = (k, msg) => { $('rStatus').textContent = who + ' · ' + msg; $('rStatus').style.color = k === 'error' ? '#ff9a9a' : k === 'connected' ? '#7be0a2' : ''; };
   const start = async () => {
     if (!navigator.mediaDevices?.getUserMedia) { status('error', 'Kamera braucht HTTPS. Öffne den Link über https://'); return; }
     try {
@@ -1384,7 +1420,7 @@ async function remoteMode(code) {
       $('rStart').classList.add('hidden');
       keepAwake();
       if (client) client.replaceStream(stream);
-      else client = new PairClient(code, stream, { onStatus: status });
+      else client = new PairClient(code, stream, { onStatus: status, slot });
     } catch (e) { status('error', 'Kein Kamerazugriff: ' + e.name); }
   };
   $('rStart').onclick = start;
@@ -1564,7 +1600,7 @@ function tvVideo(stream) {
   else v.srcObject = null;
   $('tvBoard').classList.toggle('hidden', !!stream);
 }
-const bestStream = () => cams.remote.stream || cams.local.stream || null;
+const bestStream = () => cams.remote.stream || cams.remote2.stream || cams.local.stream || null;
 let tvLocal = false;
 function openTvLocal() {
   tvLocal = true; document.body.classList.add('tvmode'); show('tvScr');

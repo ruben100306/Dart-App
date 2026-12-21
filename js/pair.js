@@ -15,9 +15,10 @@ export function pairCode() {
   return c;
 }
 export function newPairCode() { localStorage.removeItem('dartapp.pair'); return pairCode(); }
-export const remoteUrl = (code) => `${location.origin}${location.pathname}?cam=${code}`;
+// slot 1 = phone 1 (left), slot 2 = phone 2 (right)
+export const remoteUrl = (code, slot = 1) => `${location.origin}${location.pathname}?cam=${code}${slot > 1 ? '&slot=' + slot : ''}`;
 
-// Host side (tablet): waits for phones; calls onStream(stream, peerId) for each phone.
+// Host side (tablet): waits for phones; calls onStream(stream, peerId, slot) for each phone.
 export class PairHost {
   constructor(code, { onStream, onStatus, onClose, onTv }) {
     this.code = code; this.onStream = onStream; this.onStatus = onStatus; this.onClose = onClose; this.onTv = onTv;
@@ -30,8 +31,18 @@ export class PairHost {
     this.peer.on('open', () => this.onStatus?.('ready', 'Bereit – Handy kann sich verbinden'));
     this.peer.on('call', (call) => {
       call.answer();
-      call.on('stream', (s) => { this.calls.set(call.peer, call); this.onStream?.(s, call.peer); this.onStatus?.('connected', 'Handy verbunden'); });
-      call.on('close', () => { this.calls.delete(call.peer); this.onClose?.(call.peer); this.onStatus?.('ready', 'Handy getrennt – wartet'); });
+      const slot = Number(call.metadata?.slot) || 0;
+      call.on('stream', (s) => { this.calls.set(call.peer, call); this.onStream?.(s, call.peer, slot); this.onStatus?.('connected', 'Handy verbunden'); });
+      let gone = false;
+      const lost = () => { if (gone) return; gone = true; this.calls.delete(call.peer); this.onClose?.(call.peer); this.onStatus?.('ready', 'Handy getrennt – wartet'); };
+      call.on('close', lost);
+      // a phone that is switched off or loses WLAN often sends no "close": watch the connection itself
+      const pc = call.peerConnection;
+      pc?.addEventListener('iceconnectionstatechange', () => {
+        const st = pc.iceConnectionState;
+        if (st === 'failed' || st === 'closed') lost();
+        else if (st === 'disconnected') setTimeout(() => { if (pc.iceConnectionState === 'disconnected') lost(); }, 4000);
+      });
       call.on('error', () => this.onClose?.(call.peer));
     });
     this.peer.on('connection', (conn) => {
@@ -51,8 +62,8 @@ export class PairHost {
 
 // Phone side: sends its camera stream to the tablet.
 export class PairClient {
-  constructor(code, stream, { onStatus }) {
-    this.code = code; this.stream = stream; this.onStatus = onStatus;
+  constructor(code, stream, { onStatus, slot = 1 }) {
+    this.code = code; this.stream = stream; this.onStatus = onStatus; this.slot = slot;
     this.connect();
   }
   connect() {
@@ -67,7 +78,8 @@ export class PairClient {
   callHost() {
     if (!this.peer || this.peer.destroyed) return;
     this.onStatus?.('connecting', 'Verbinde mit Tablet …');
-    this.call = this.peer.call(PREFIX + this.code, this.stream);
+    try { this.call?.close(); } catch {}
+    this.call = this.peer.call(PREFIX + this.code, this.stream, { metadata: { slot: this.slot } });
     if (!this.call) return;
     this.call.on('close', () => { this.onStatus?.('error', 'Verbindung getrennt – versuche erneut …'); clearTimeout(this.retry); this.retry = setTimeout(() => this.callHost(), 3000); });
     // PeerJS has no "answered" event on the caller; detect via ICE state
