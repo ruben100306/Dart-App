@@ -15,8 +15,8 @@ export function pairCode() {
   return c;
 }
 export function newPairCode() { localStorage.removeItem('dartapp.pair'); return pairCode(); }
-// slot 1 = phone 1 (left), slot 2 = phone 2 (right)
-export const remoteUrl = (code, slot = 1) => `${location.origin}${location.pathname}?cam=${code}${slot > 1 ? '&slot=' + slot : ''}`;
+// same link for every phone; the tablet assigns the place (see phoneFor in app.js)
+export const remoteUrl = (code) => `${location.origin}${location.pathname}?cam=${code}`;
 
 // Host side (tablet): waits for phones; calls onStream(stream, peerId, slot) for each phone.
 export class PairHost {
@@ -54,7 +54,7 @@ export class PairHost {
     this.peer.on('disconnected', () => { clearTimeout(this.rt); this.rt = setTimeout(() => { try { if (!this.peer.destroyed) this.peer.reconnect(); } catch {} }, 5000); });
     this.peer.on('error', (e) => {
       if (e.type === 'unavailable-id') this.onStatus?.('error', 'Code ist schon in Benutzung (App in anderem Tab offen?)');
-      else this.onStatus?.('error', 'Verbindungsfehler: ' + e.type);
+      else this.onStatus?.('error', ['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type) ? 'Keine Verbindung zum Kopplungs-Dienst. Ist das Internet an?' : 'Verbindungsfehler: ' + e.type);
     });
   }
   destroy() { clearTimeout(this.rt); try { this.peer?.destroy(); } catch {} }
@@ -62,8 +62,8 @@ export class PairHost {
 
 // Phone side: sends its camera stream to the tablet.
 export class PairClient {
-  constructor(code, stream, { onStatus, slot = 1 }) {
-    this.code = code; this.stream = stream; this.onStatus = onStatus; this.slot = slot;
+  constructor(code, stream, { onStatus, slot = 0, dev = '' }) {
+    this.code = code; this.stream = stream; this.onStatus = onStatus; this.slot = slot; this.dev = dev;
     this.connect();
   }
   connect() {
@@ -73,7 +73,7 @@ export class PairClient {
     // lost the broker (only needed to (re)connect): get it back
     this.peer.on('disconnected', () => { setTimeout(() => { try { if (!this.peer.destroyed) this.peer.reconnect(); } catch {} }, 2000); });
     this.peer.on('error', (e) => {
-      this.onStatus?.('error', e.type === 'peer-unavailable' ? 'Tablet nicht gefunden – ist die Kamera-Seite dort offen?' : 'Fehler: ' + e.type);
+      this.onStatus?.('error', e.type === 'peer-unavailable' ? 'Tablet nicht gefunden – ist die App dort offen?' : 'Fehler: ' + e.type);
       clearTimeout(this.retry); this.retry = setTimeout(() => this.callHost(), 4000);
     });
   }
@@ -82,7 +82,7 @@ export class PairClient {
     this.onStatus?.('connecting', 'Verbinde mit Tablet …');
     const old = this.call; this.call = null;
     try { old?.close(); } catch {} // closed on purpose: its close event must not start another call
-    const call = this.peer.call(PREFIX + this.code, this.stream, { metadata: { slot: this.slot } });
+    const call = this.peer.call(PREFIX + this.code, this.stream, { metadata: { slot: this.slot, dev: this.dev } });
     if (!call) return;
     this.call = call;
     call.on('close', () => { if (this.call !== call) return; this.onStatus?.('error', 'Verbindung getrennt – versuche erneut …'); clearTimeout(this.retry); this.retry = setTimeout(() => this.callHost(), 3000); });

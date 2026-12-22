@@ -113,10 +113,10 @@ function wedge(r1, r2, a1, a2) {
   const p = (r, a) => { const t = (a * Math.PI) / 180; return `${(r * Math.sin(t)).toFixed(2)},${(-r * Math.cos(t)).toFixed(2)}`; };
   return `M${p(r1, a1)} L${p(r2, a1)} A${r2},${r2} 0 0 1 ${p(r2, a2)} L${p(r1, a2)} A${r1},${r1} 0 0 0 ${p(r1, a1)} Z`;
 }
-// colour ramp: dark → red → yellow → white
+// colour ramp: navy → blue → green → yellow → white
 function heat(t) {
-  if (t <= 0) return '#1a2420';
-  const stops = [[26, 36, 32], [120, 20, 40], [224, 57, 59], [242, 193, 78], [255, 250, 220]];
+  if (t <= 0) return '#14224a';
+  const stops = [[20, 34, 74], [20, 99, 255], [31, 220, 132], [255, 214, 80], [255, 250, 220]];
   const x = Math.min(1, Math.sqrt(t)) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
   const c = stops[i].map((v, k) => Math.round(v + (stops[i + 1][k] - v) * f));
   return `rgb(${c.join(',')})`;
@@ -129,18 +129,18 @@ export function heatmapSVG(hits, pts = []) {
   let max = 0;
   for (const [l, c] of Object.entries(hits)) if (l !== 'Miss') max = Math.max(max, c / area(l));
   const t = (l) => (max ? ((hits[l] || 0) / area(l)) / max : 0);
-  let s = `<svg class="heat" viewBox="-230 -230 460 460" xmlns="http://www.w3.org/2000/svg"><circle r="226" fill="#0b100d"/>`;
+  let s = `<svg class="heat" viewBox="-230 -230 460 460" xmlns="http://www.w3.org/2000/svg"><circle r="226" fill="#081028"/>`;
   ORDER.forEach((n, i) => {
     const a1 = i * 18 - 9, a2 = a1 + 18;
     const S = heat(t(String(n))), T = heat(t('T' + n)), D = heat(t('D' + n));
     s += `<path d="${wedge(R.bullOut, R.trebleIn, a1, a2)}" fill="${S}"/><path d="${wedge(R.trebleIn, R.trebleOut, a1, a2)}" fill="${T}"/>`;
     s += `<path d="${wedge(R.trebleOut, R.doubleIn, a1, a2)}" fill="${S}"/><path d="${wedge(R.doubleIn, R.doubleOut, a1, a2)}" fill="${D}"/>`;
     const rad = (i * 18 * Math.PI) / 180;
-    s += `<text x="${(198 * Math.sin(rad)).toFixed(1)}" y="${(-198 * Math.cos(rad) + 7).toFixed(1)}" text-anchor="middle" font-size="21" font-weight="700" fill="#cfc6af" font-family="system-ui,sans-serif">${n}</text>`;
+    s += `<text x="${(198 * Math.sin(rad)).toFixed(1)}" y="${(-198 * Math.cos(rad) + 7).toFixed(1)}" text-anchor="middle" font-size="21" font-weight="700" fill="#c3d0f2" font-family="system-ui,sans-serif">${n}</text>`;
   });
   s += `<circle r="${R.bullOut}" fill="${heat(t('25'))}"/><circle r="${R.bullIn}" fill="${heat(t('Bull'))}"/>`;
   s += `<g fill="none" stroke="#000" stroke-opacity=".35" stroke-width=".8">${[R.bullIn, R.bullOut, R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut].map((r) => `<circle r="${r}"/>`).join('')}</g>`;
-  for (const [x, y] of pts) s += `<circle cx="${x}" cy="${-y}" r="2.6" fill="#2bd4ff" fill-opacity=".55"/>`;
+  for (const [x, y] of pts) s += `<circle cx="${x}" cy="${-y}" r="2.6" fill="#fff" fill-opacity=".6"/>`;
   s += `</svg>`;
   return { svg: s, total, miss: hits.Miss || 0 };
 }
@@ -148,7 +148,7 @@ export function heatmapSVG(hits, pts = []) {
 // ---------- Backup ----------
 // Format: flat object { 'dartapp.<key>': '<raw string>' } (unchanged, so old backups still load).
 export function exportAll() {
-  const keys = allKeys().filter((k) => k !== K.pre);
+  const keys = allKeys().filter((k) => k !== K.pre && k !== 'dartapp.deviceId'); // the device id must stay unique per phone
   return JSON.stringify(Object.fromEntries(keys.map((k) => [k, getRaw(k)])));
 }
 export function markBackup() { write(K.backup, { date: Date.now(), games: history().length }); }

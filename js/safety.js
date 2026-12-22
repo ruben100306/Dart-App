@@ -99,7 +99,7 @@ export function renderBackupBanner() {
   const show = due && Date.now() > snooze;
   el.classList.toggle('hidden', !show);
   if (!show) return;
-  el.innerHTML = `<span>💾 ${lb ? `${n - lb.games} neue Spiele seit der letzten Sicherung.` : `${n} Spiele gespeichert, aber noch keine Sicherung.`} Eine Datei schützt eure Statistik, falls der Browser Daten löscht.</span>
+  el.innerHTML = `<span>${lb ? `${n - lb.games} neue Spiele seit der letzten Sicherung.` : `${n} Spiele gespeichert, aber noch keine Sicherung.`} Eine Datei schützt eure Statistik, falls der Browser Daten löscht.</span>
     <button class="primary" id="bnSave">Jetzt sichern</button><button class="ghost" id="bnLater">Später</button>`;
   $('bnSave').onclick = () => downloadBackup();
   $('bnLater').onclick = () => { setJSON('dartapp.backupSnooze', Date.now() + 3 * DAY); el.classList.add('hidden'); };

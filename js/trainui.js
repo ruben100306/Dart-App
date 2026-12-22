@@ -33,9 +33,9 @@ export function renderTrainSetup() {
   // today
   if (pid) {
     const plan = dailyPlan(trs, summary(pid)), sk = streak(trs);
-    $('trainToday').innerHTML = `<div class="todayhead"><h2>Heute trainieren</h2><span class="hint">${sk.days ? `🔥 ${sk.days} Tag${sk.days > 1 ? 'e' : ''} in Folge · ` : ''}diese Woche ${sk.week} von 3 Einheiten</span></div>
+    $('trainToday').innerHTML = `<div class="todayhead"><h2>Dein Plan für heute</h2><span class="hint">${sk.days ? `${sk.days} Tag${sk.days > 1 ? 'e' : ''} in Folge · ` : ''}diese Woche ${sk.week} von 3 Einheiten</span></div>
       <div class="today">${plan.map((x) => { const M = modeById(x.mode); return `<button class="todo ${x.done ? 'done' : ''}" data-run="${x.mode}" ${x.opts ? `data-o='${esc(JSON.stringify(x.opts))}'` : ''}><b>${x.done ? '✓ ' : ''}${esc(M.name + optsText(x.mode, x.opts))}</b><small>${esc(x.why)}</small></button>`; }).join('')}</div>`;
-  } else $('trainToday').innerHTML = '<p class="hint">Wähle einen Spieler, dann gibt es Tagesvorschläge, Trainingspfade und Bestwerte.</p>';
+  } else $('trainToday').innerHTML = '<p class="hint">Wähle oben rechts einen Spieler, dann bekommst du hier jeden Tag passende Übungen. Als Gast findest du alles unter „Alle Übungen“.</p>';
 
   // paths
   const hist = pid ? history().filter((r) => r.pid === pid) : [];
