@@ -24,12 +24,12 @@ export function startParty(mode, players, starter) {
 }
 const save = () => ui.store.set('partyGame', g);
 
-const marksSym = (m) => ['', '/', '✕', 'ⓧ'][m] || 'ⓧ';
+const marksSym = (m) => ['', '/', '✕', 'ⓧ'][Math.min(m, 3)];
 export function renderParty() {
   const { $, esc } = ui;
   if (!g) { ui.show('home'); return; }
   const s = replayParty(g), cr = g.mode === 'cricket' || g.mode === 'cutthroat';
-  const head = `<div class="ptop"><h2>${esc(PARTY[g.mode].name)}</h2><span>${s.roundsTotal ? `Runde ${Math.min(s.round + 1, s.roundsTotal)} von ${s.roundsTotal}` : ''}${s.target ? ` · Ziel <b>${esc(s.target.label)}</b>` : ''}</span></div>`;
+  const head = `<div class="ptop"><button class="ibtn" data-pa="home" aria-label="Zur Startseite, Spiel bleibt gespeichert"><svg class="i"><use href="#i-back"/></svg></button><h2>${esc(PARTY[g.mode].name)}</h2><span>${s.roundsTotal ? `Runde ${Math.min(s.round + 1, s.roundsTotal)} von ${s.roundsTotal}` : ''}${s.target ? ` · Ziel <b>${esc(s.target.label)}</b>` : ''}</span></div>`;
   let board;
   if (cr) {
     board = `<table class="crtab"><thead><tr><th></th>${s.P.map((p, i) => `<th class="${i === s.cur && !s.over ? 'on' : ''}">${esc(p.name)}<b>${p.score}</b><small>MPR ${mpr(p).toFixed(2).replace('.', ',')}</small></th>`).join('')}</tr></thead>
@@ -110,6 +110,7 @@ function onClick(e) {
     if (!n) return addDart({ m: 0, n: 0 });
     return addDart({ m: n === 25 ? Math.min(mult, 2) : mult, n });
   }
+  if (b.dataset.pa === 'home') return ui.show('home');
   if (b.dataset.pa === 'undo') {
     // undo the last human dart (and bot darts after it)
     do { g.darts.pop(); } while (g.darts.length && g.players[replayParty(g).cur]?.bot);

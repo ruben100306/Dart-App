@@ -1,6 +1,6 @@
 import { boardSVG, svgPointToBoard, segmentAt, label, val, MISS, R, ORDER, segmentOdds, nearestInSegment, parseLabel } from './board.js';
 import { checkouts, minDarts } from './checkout.js';
-import { newMatch, replay, addVisit, undo, visitFromDarts, visitFromTotal, avg, avgF9, legAvg, setAvg } from './game.js';
+import { newMatch, replay, addVisit, undo, visitFromDarts, avg, avgF9, legAvg, setAvg } from './game.js';
 import { LEVELS, levelById, botDart } from './bot.js';
 import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration, fitFromTaps, viewAngle } from './vision.js';
 import { Learner } from './learn.js';
@@ -39,13 +39,15 @@ function modal(html, onMount) {
 function closeModal() { $('modal').classList.add('hidden'); $('sheet').innerHTML = ''; }
 const fmt = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '–');
 
+const icon = (n) => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const learner = new Learner();
 const params = new URLSearchParams(location.search);
+const clean = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 // ---------- screens ----------
 const SCREENS = ['home', 'setupScr', 'players', 'train', 'stats', 'game', 'party', 'cams', 'model', 'remote', 'tvScr', 'onlineScr'];
 let screen = 'home';
-const NAV = { home: 'navHome', players: 'navPlayers', train: 'navTrain', stats: 'navStats', cams: 'navMore', model: 'navMore' };
+const NAV = { home: 'navHome', players: 'navPlayers', train: 'navTrain', stats: 'navStats', cams: 'navCams', model: 'navCams' };
 function show(name) {
   screen = name;
   SCREENS.forEach((s) => $(s).classList.toggle('hidden', s !== name));
@@ -55,7 +57,7 @@ function show(name) {
   // zooming is allowed everywhere except where taps must hit (game, TV, phone camera)
   const vp = document.querySelector('meta[name=viewport]'), lock = ['game', 'party', 'tvScr', 'remote'].includes(name);
   if (vp) vp.content = 'width=device-width, initial-scale=1, viewport-fit=cover' + (lock ? ', maximum-scale=1, user-scalable=no' : '');
-  closeMore();
+  closeMore(); syncPills();
   if (name === 'model') renderModel();
   if (name === 'cams') renderCams();
   if (name === 'game') { render(); keepAwake(); }
@@ -66,29 +68,58 @@ function show(name) {
   if (name === 'train') renderTrainSetup();
   window.scrollTo(0, 0);
 }
-$('goHome').onclick = () => (match && !st.over && screen !== 'game' ? show('game') : show('home'));
+$('goHome').onclick = $('gameHome').onclick = () => show('home');
 $('navHome').onclick = () => show('home');
 $('navPlayers').onclick = () => show('players');
 $('navTrain').onclick = () => show('train');
 $('navStats').onclick = () => show('stats');
-$('navCams').onclick = () => show('cams');
+$('navCams').onclick = $('camPill').onclick = $('autoConnect').onclick = () => show('cams');
 $('navModel').onclick = () => show('model');
-// "Mehr" menu: autoscore, online, TV, backup, fullscreen
-function closeMore() { $('morePanel').classList.add('hidden'); $('navMore').classList.remove('open'); }
-$('navMore').onclick = (e) => { e.stopPropagation(); const open = $('morePanel').classList.toggle('hidden'); $('navMore').classList.toggle('open', !open); };
-document.addEventListener('click', (e) => { if (!e.target.closest('#morePanel, #navMore')) closeMore(); });
-$('moreBackup').onclick = () => { show('players'); setTimeout(() => document.querySelector('.card.backup')?.scrollIntoView({ behavior: 'smooth' }), 50); };
-$('navFull').onclick = () => {
-  closeMore();
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-show]'); if (b) show(b.dataset.show); });
+// top bar: way back into a running game + how many cameras are connected
+const gameOpen = () => !!((match && !st?.over) || partyActive());
+const resumeGame = () => show(match && !st.over ? 'game' : 'party');
+$('resumePill').onclick = resumeGame;
+function syncPills() {
+  $('resumePill').classList.toggle('hidden', !gameOpen() || screen === 'home');
+  const n = Object.values(cams).filter((c) => c.use && c.stream).length;
+  $('camPillTxt').textContent = n ? `${n} Kamera${n > 1 ? 's' : ''}` : 'Verbinden';
+  $('camDot').classList.toggle('on', n > 0);
+}
+// menu inside a running game: everything that is not needed for every throw
+function closeMore() { $('gameMenu').classList.add('hidden'); }
+$('gameMore').onclick = () => {
+  $('callerBtn').querySelector('b').textContent = opts.caller ? 'Ansager ausschalten' : 'Ansager einschalten';
+  $('gameMenu').classList.toggle('hidden');
+};
+document.addEventListener('click', (e) => { if (!e.target.closest('#gameMore')) closeMore(); });
+$('navFull').onclick = $('gameFull').onclick = () => {
   const d = document;
   if (!d.fullscreenElement) d.documentElement.requestFullscreen?.().catch(() => {}); else d.exitFullscreen?.();
 };
+// tabs inside a screen (statistics, training)
+function subTabs(id, def) {
+  const bar = $(id), box = bar.parentElement;
+  const set = (t) => {
+    bar.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', b.dataset.tab === t); });
+    box.querySelectorAll('[data-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== t));
+  };
+  bar.onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) set(b.dataset.tab); };
+  set(def);
+}
+subTabs('statTabs', 'over'); subTabs('trainTabs', 'today');
 let wakeLock = null;
 async function keepAwake() { try { if (!wakeLock) { wakeLock = await navigator.wakeLock?.request('screen'); wakeLock?.addEventListener('release', () => (wakeLock = null)); } } catch {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (screen === 'game' || screen === 'remote')) keepAwake(); });
 
 // ---------- caller (speech) ----------
-let opts = { caller: true, autoConfirm: true, askDarts: true, fx: true, ...store.get('opts', {}) };
+let opts = { caller: true, autoConfirm: true, fx: true, ...store.get('opts', {}) };
+// app settings (profile screen), saved right away
+const OPT = { optCaller: 'caller', optFx: 'fx', optAutoConfirm: 'autoConfirm' };
+function syncOpts() { for (const [id, k] of Object.entries(OPT)) $(id).checked = opts[k] !== false; }
+for (const [id, k] of Object.entries(OPT)) $(id).onchange = (e) => { opts[k] = e.target.checked; store.set('opts', opts); };
+$('callerBtn').onclick = () => { opts.caller = !opts.caller; store.set('opts', opts); syncOpts(); toast(opts.caller ? 'Ansager an' : 'Ansager aus'); };
+syncOpts();
 function say(text) {
   if (!opts.caller || !('speechSynthesis' in window)) return;
   try {
@@ -112,11 +143,11 @@ function trendSVG(el, trend) {
     const y = (v) => H - pad - ((v - mn) / (mx - mn || 1)) * (H - 2 * pad);
     const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
     let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">`;
-    s += `<line x1="${pad}" x2="${W - pad}" y1="${y(mean)}" y2="${y(mean)}" stroke="#f2c14e" stroke-dasharray="5 5" stroke-width="1.5"/>`;
-    s += `<text x="${W - pad}" y="${y(mean) - 6}" text-anchor="end" fill="#f2c14e" font-size="13">Ø ${fmt(mean)}</text>`;
-    s += `<polyline fill="none" stroke="#e0393b" stroke-width="3" stroke-linejoin="round" points="${trend.map((t, i) => `${x(i)},${y(t.avg)}`).join(' ')}"/>`;
-    trend.forEach((t, i) => { s += `<circle cx="${x(i)}" cy="${y(t.avg)}" r="4.5" fill="${t.won ? '#22a05a' : '#e0393b'}" stroke="#0e1411" stroke-width="2"><title>${fmtDate(t.date)}: ${fmt(t.avg)}</title></circle>`; });
-    s += `<text x="${pad}" y="${H - 8}" fill="#a9b3a6" font-size="12">${fmtDate(trend[0].date)}</text><text x="${W - pad}" y="${H - 8}" text-anchor="end" fill="#a9b3a6" font-size="12">${fmtDate(trend[trend.length - 1].date)}</text>`;
+    s += `<line x1="${pad}" x2="${W - pad}" y1="${y(mean)}" y2="${y(mean)}" stroke="#7f93c9" stroke-dasharray="5 5" stroke-width="1.5"/>`;
+    s += `<text x="${W - pad}" y="${y(mean) - 6}" text-anchor="end" fill="#c3d0f2" font-size="13">Ø ${fmt(mean)}</text>`;
+    s += `<polyline fill="none" stroke="#35b6ff" stroke-width="3" stroke-linejoin="round" points="${trend.map((t, i) => `${x(i)},${y(t.avg)}`).join(' ')}"/>`;
+    trend.forEach((t, i) => { s += `<circle cx="${x(i)}" cy="${y(t.avg)}" r="4.5" fill="${t.won ? '#1fdc84' : '#ff2d6f'}" stroke="#0d1835" stroke-width="2"><title>${fmtDate(t.date)}: ${fmt(t.avg)}</title></circle>`; });
+    s += `<text x="${pad}" y="${H - 8}" fill="#9fb0d6" font-size="12">${fmtDate(trend[0].date)}</text><text x="${W - pad}" y="${H - 8}" text-anchor="end" fill="#9fb0d6" font-size="12">${fmtDate(trend[trend.length - 1].date)}</text>`;
     el.innerHTML = s + '</svg>';
   };
   draw();
@@ -140,24 +171,20 @@ function renderDashboard() {
   renderBackupBanner();
   if (screen === 'stats') setTimeout(renderDeep, 0);
   const ps = players();
-  $('dResume').classList.toggle('hidden', !((match && !st.over) || partyActive()));
   const sel = $('dashPlayer');
   let pid = store.get('dashPid', ps[0]?.id || '');
   if (pid && !ps.some((p) => p.id === pid)) pid = ps[0]?.id || '';
   sel.innerHTML = ps.length ? ps.map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`).join('') : '<option value="">Noch kein Account</option>';
   const s = summary(pid || '__none');
-  $('dashWho').textContent = pid ? `Zahlen von ${player(pid).name}` : 'Deine Zahlen';
   $('dashKpis').innerHTML = kpiHtml(s);
   const coQ = s.coAttempts ? Math.round((s.checkouts / s.coAttempts) * 100) + ' %' : '–';
-  $('homeMini').innerHTML = !ps.length
-    ? `<div class="welcome"><h2>Willkommen!</h2><ol><li><button class="linkbtn" data-go="players">Spieler anlegen</button>, damit Spiele und Average gespeichert werden.</li><li><button class="linkbtn" data-go="new">Erstes Spiel starten</button>, allein, gegen Freunde oder die KI.</li><li><button class="linkbtn" data-go="train">Im Training</button> deine Stärken und Schwächen herausfinden.</li></ol></div>`
-    : s.played ? `<button class="minikpis" data-go="stats"><span><b>${fmt(s.avg, 2)}</b>Average</span><span><b>${fmt(s.last10, 2)}</b>Letzte 10</span><span><b>${coQ}</b>Checkout</span><span><b>${s.matches}</b>Spiele</span><em>Alle Statistiken →</em></button>` : '';
+  if (screen === 'home') renderHome(pid && player(pid), s, coQ);
   trendSVG($('dashTrend'), s.trend);
   $('dashRecent').innerHTML = recentHtml(s.recent.slice(0, 6));
   const hm = heatmapSVG(s.hits, s.pts);
   $('dashBoard').innerHTML = hm.total
     ? `${hm.svg}<p class="hint center">Heatmap aus ${hm.total} Einzeldarts${hm.miss ? `, davon ${hm.miss} daneben` : ''}</p>`
-    : `${boardSVG({ cls: 'board deco' })}<p class="hint center">Spiel mit „Einzeldarts“-Eingabe, dann zeigt das Board deine Heatmap.</p>`;
+    : `${boardSVG({ cls: 'board deco' })}<p class="hint center">Gib im Spiel Dart für Dart ein, dann siehst du hier, wo deine Darts landen.</p>`;
   // leaderboard + records
   const board = ps.map((p) => ({ p, s: summary(p.id) })).filter((x) => x.s.played).sort((a, b) => b.s.avg - a.s.avg);
   $('dashBoardList').innerHTML = board.length ? `<ol class="lead">${board.map((x, i) => `<li><span class="rank">${i + 1}</span><i class="av" style="background:${x.p.color}">${esc(x.p.name[0] || '?')}</i><b>${esc(x.p.name)}</b><span>${x.s.played} Spiele</span><em>${fmt(x.s.avg, 2)}</em></li>`).join('')}</ol>` : '<p class="hint">Leg Accounts an und spiel ein paar Runden.</p>';
@@ -165,13 +192,27 @@ function renderDashboard() {
   const best = (f) => h.reduce((a, r) => (f(r) > (a ? f(a) : 0) ? r : a), null);
   const rec = [['Bester Match-Average', best((r) => r.avg), (r) => fmt(r.avg, 2)], ['Höchstes Finish', best((r) => r.highFinish || 0), (r) => r.highFinish], ['Meiste 180er in einem Spiel', best((r) => r.s180), (r) => r.s180 + '×'], ['Höchste Aufnahme', best((r) => r.high || 0), (r) => r.high]];
   $('dashRecords').innerHTML = h.length ? `<div class="recs">${rec.map(([l, r, f]) => r ? `<div><span>${l}</span><b>${f(r)}</b><small>${esc(r.name)} · ${fmtDate(r.date)}</small></div>` : '').join('')}</div>` : '<p class="hint">Hier stehen bald eure Bestwerte.</p>';
-  // quick start
-  const last = store.get('setup2', null);
-  const q = [{ id: 'solo', t: '501 Solo' }, { id: 'bot', t: `501 gegen KI · Stufe ${botLevel}` }];
-  if (last) q.unshift({ id: 'last', t: 'Wie letztes Mal' });
-  $('quickStart').innerHTML = q.map((x) => `<button class="chip" data-q="${x.id}">${esc(x.t)}</button>`).join('');
 }
-$('homeMini').onclick = (e) => { const g = e.target.closest('[data-go]')?.dataset.go; if (g === 'new') show('setupScr'); else if (g) show(g); };
+// ---------- start screen: one tap to play, everything else one tap away ----------
+const slotLine = (sl) => (sl.length > 1 ? sl.map((x, i) => slotName(x, i)).join(' gegen ') : `${slotName(sl[0], 0)} solo`);
+const lastSetup = () => { const l = store.get('setup2', null); return l?.slots?.length && l.slots.every((x) => x.type !== 'profile' || player(x.pid)) ? l : null; };
+$('heroArt').innerHTML = boardSVG();
+function renderHome(p, s, coQ) {
+  const open = gameOpen(), last = lastSetup();
+  $('heroTitle').textContent = open ? 'Spiel läuft' : 'Jetzt spielen';
+  $('heroSub').textContent = open ? (match && !st.over ? `${st.settings.start} · ${st.players.map((x) => `${x.name} ${x.rest}`).join(' : ')}` : 'Dein Spiel wartet auf dich')
+    : last ? `${last.cfg.start} · ${slotLine(last.slots)} · ${last.cfg.sets ? `First to ${last.cfg.sets} Sets` : `First to ${last.cfg.legs}`}` : 'Solo, gegen Freunde oder gegen die KI';
+  $('heroGo').textContent = open ? 'Weiterspielen' : 'Los geht’s';
+  $('dNew').textContent = open ? 'Neues Spiel' : 'Anpassen';
+  $('dNew').classList.toggle('hidden', !open && !last);
+  $('qBot').textContent = `${levelById(botLevel).name} · Ø ${levelById(botLevel).avg}`;
+  $('homeMe').innerHTML = p
+    ? `<button class="mecard" data-show="stats">${av(p)}<b class="mename">${esc(p.name)}</b><span><small>Average</small><b>${s.played ? fmt(s.avg, 1) : '–'}</b></span><span><small>Siege</small><b>${s.matches ? Math.round((s.wins / s.matches) * 100) + ' %' : '–'}</b></span><span><small>Checkout</small><b>${coQ}</b></span></button>`
+    : `<form class="hello" id="hello"><label for="helloName">Wie heißt du?</label><div class="row"><input id="helloName" maxlength="18" placeholder="Dein Name" autocomplete="off"><button class="primary">Speichern</button></div><small>Dann merkt sich die App deine Spiele und deinen Average.</small></form>`;
+  if ($('hello')) $('hello').onsubmit = (e) => { e.preventDefault(); try { const n = createPlayer($('helloName').value); store.set('dashPid', n.id); slots = null; toast(`Willkommen, ${n.name}!`); renderDashboard(); } catch (err) { toast(err.message); } };
+  $('homeRecent').innerHTML = recentHtml(s.recent.slice(0, 4));
+}
+$('heroGo').onclick = () => { if (gameOpen()) return resumeGame(); const l = lastSetup(); if (l) startMatch(l.cfg, l.slots); else show('setupScr'); };
 // deeper stats (from per-visit data, saved since this version) + head-to-head
 function renderDeep() {
   const pid = $('dashPlayer').value;
@@ -190,7 +231,7 @@ function renderDeep() {
     <div class="dashgrid">
       <article class="card"><h3>Checkout-Quote nach Rest</h3>${[['2–40', d.co[0]], ['41–100', d.co[1]], ['101–170', d.co[2]]].map(([l, x]) => `<div class="qrow"><span>${l}</span>${bar(x.hits, x.tries)}<em>${pct(x.hits, x.tries)}</em><small>${x.hits}/${x.tries}</small></div>`).join('')}
         <h3>Aufnahmen</h3>${[['60–99', d.dist.s60], ['100–139', d.dist.s100], ['140–179', d.dist.s140], ['180', d.dist.s180]].map(([l, n]) => `<div class="qrow"><span>${l}</span>${bar(n, d.dist.v)}<em>${n}</em><small>${pct(n, d.dist.v)}</small></div>`).join('')}</article>
-      <article class="card"><h3>Quote pro Doppel</h3>${dbl.length ? dbl.map(([k, x]) => `<div class="qrow"><span>${k}</span>${bar(x.hits, x.tries)}<em>${pct(x.hits, x.tries)}</em><small>${x.hits}/${x.tries}</small></div>`).join('') : '<p class="hint">Braucht Eingabe Dart für Dart („Einzeldarts“) und mindestens 3 Würfe auf ein Doppel.</p>'}</article>
+      <article class="card"><h3>Quote pro Doppel</h3>${dbl.length ? dbl.map(([k, x]) => `<div class="qrow"><span>${k}</span>${bar(x.hits, x.tries)}<em>${pct(x.hits, x.tries)}</em><small>${x.hits}/${x.tries}</small></div>`).join('') : '<p class="hint">Braucht Eingabe Dart für Dart und mindestens 3 Würfe auf ein Doppel.</p>'}</article>
     </div>`;
   const pr = partyResults().filter((r) => r.players.some((p) => p.pid === pid));
   if (pr.length) {
@@ -210,18 +251,24 @@ $('deepRange').onchange = renderDeep;
 $('h2hOpp').onchange = renderDeep;
 $('dashPlayer').onchange = (e) => { store.set('dashPid', e.target.value); renderDashboard(); };
 $('dNew').onclick = () => show('setupScr');
-$('dResume').onclick = () => show(match && !st.over ? 'game' : 'party');
-$('dOnline').onclick = () => { slots = [slots?.[0] || defaultSlot(), { type: 'online' }]; show('setupScr'); };
-$('dTv').onclick = () => { closeMore(); openTvDialog(); };
+// open the setup with opponent / game already chosen
+function setupFor(q) {
+  restoreSetup();
+  const me = (slots || []).find((x) => x.type === 'profile' && player(x.pid)) || defaultSlot();
+  if (q === 'bot') slots = [me, { type: 'bot', level: botLevel }];
+  if (q === 'online') slots = [me, { type: 'online' }];
+  if (q === 'friends') {
+    const mates = (slots || []).filter((x) => x !== me && (x.type === 'guest' || (x.type === 'profile' && player(x.pid) && x.pid !== me.pid)));
+    const other = players().find((x) => x.id !== me.pid);
+    slots = [me, ...(mates.length ? mates : [other ? { type: 'profile', pid: other.id } : { type: 'guest', name: 'Gast' }])];
+  }
+  if (q === 'party') { if (gmode() === 'x01') setRadio('game', 'cricket'); } else if (gmode() !== 'x01') setRadio('game', '501');
+  show('setupScr');
+}
+$('quickStart').onclick = (e) => { const b = e.target.closest('[data-q]'); if (b) setupFor(b.dataset.q); };
+$('dOnline').onclick = () => setupFor('online');
+$('dTv').onclick = () => openTvDialog();
 $('tvBtn').onclick = () => openTvDialog();
-$('quickStart').onclick = (e) => {
-  const b = e.target.closest('[data-q]'); if (!b) return;
-  const me = defaultSlot();
-  if (b.dataset.q === 'solo') startMatch({ start: 501, out: 'double', in: 'straight', legs: 1, sets: 0, starter: 0 }, [me]);
-  else if (b.dataset.q === 'bot') startMatch({ start: 501, out: 'double', in: 'straight', legs: 3, sets: 0, starter: 0 }, [me, { type: 'bot', level: botLevel }]);
-  else { const l = store.get('setup2'); startMatch(l.cfg, l.slots); }
-};
-
 // =====================================================================
 // SETUP
 // =====================================================================
@@ -231,87 +278,72 @@ function defaultSlot() { const pid = store.get('dashPid', '') || players()[0]?.i
 function slotName(s, i) { if (s.type === 'online') return 'Online-Gegner'; return s.type === 'profile' ? player(s.pid)?.name || 'Gelöscht' : s.type === 'bot' ? `KI ${levelById(s.level).name}` : s.name || `Spieler ${i + 1}`; }
 let starterSel = 0;
 const av = (p) => `<i class="av" style="background:${p.color}">${esc(p.name[0] || '?')}</i>`;
-function renderSetup() {
-  const ps = players();
-  if (!slots || !slots.length) slots = [defaultSlot()];
-  slots = slots.filter((s) => s.type !== 'profile' || player(s.pid));
-  if (!slots.length || slots[0].type === 'bot') slots.unshift(defaultSlot());
-  slots = slots.slice(0, 4);
-  const me = slots[0], opps = slots.slice(1);
-  const isMe = (t) => (t.type === 'profile' ? me.type === 'profile' && me.pid === t.pid : me.type === t.type);
-  // "Wer spielt?"
-  $('meTiles').innerHTML = ps.map((p) => `<button type="button" class="tile ${isMe({ type: 'profile', pid: p.id }) ? 'on' : ''}" data-me="p:${p.id}">${av(p)}<b>${esc(p.name)}</b></button>`).join('') +
-    `<button type="button" class="tile ${me.type === 'guest' ? 'on' : ''}" data-me="g"><i class="av ghost">?</i><b>Gast</b></button>` +
-    `<button type="button" class="tile add" data-me="new"><i class="av ghost">+</i><b>Neuer Spieler</b></button>`;
-  if (me.type === 'guest') $('meTiles').insertAdjacentHTML('beforeend', `<input class="guestname" data-i="0" value="${esc(me.name || 'Spieler 1')}" maxlength="18" aria-label="Name Gast">`);
-  // "Gegen wen?"
-  const hasOpp = (pid) => opps.some((o) => o.type === 'profile' && o.pid === pid);
-  const bot = opps.find((o) => o.type === 'bot'), guests = opps.filter((o) => o.type === 'guest');
-  $('oppTiles').innerHTML = `<button type="button" class="tile ${opps.length ? '' : 'on'}" data-opp="solo"><i class="av ghost">1</i><b>Niemand (Solo)</b></button>` +
-    `<button type="button" class="tile bot ${bot ? 'on' : ''}" data-opp="bot"><i class="av botav">KI</i><b>KI-Bot</b>${bot ? `<small>Stufe ${bot.level}</small>` : ''}</button>` +
-    `<button type="button" class="tile ${opps.some((o) => o.type === 'online') ? 'on' : ''}" data-opp="online"><i class="av onav">🌐</i><b>Online-Gegner</b><small>per Link einladen</small></button>` +
-    ps.filter((p) => !(me.type === 'profile' && me.pid === p.id)).map((p) => `<button type="button" class="tile ${hasOpp(p.id) ? 'on' : ''}" data-opp="p:${p.id}">${av(p)}<b>${esc(p.name)}</b></button>`).join('') +
-    `<button type="button" class="tile ${guests.length ? 'on' : ''}" data-opp="g"><i class="av ghost">?</i><b>Gast</b>${guests.length > 1 ? `<small>${guests.length}×</small>` : ''}</button>` +
-    `<button type="button" class="tile add" data-opp="new"><i class="av ghost">+</i><b>Neuer Spieler</b></button>`;
-  guests.forEach((g) => { const i = slots.indexOf(g); $('oppTiles').insertAdjacentHTML('beforeend', `<input class="guestname" data-i="${i}" value="${esc(g.name || '')}" maxlength="18" placeholder="Name Gast" aria-label="Name Gast">`); });
-  $('botPick').classList.toggle('hidden', !bot);
-  $('botChips').innerHTML = LEVELS.map((l) => `<button type="button" class="chip ${bot && bot.level === l.id ? 'on' : ''}" data-lvl="${l.id}"><b>${l.id}</b> ${esc(l.name)} <small>Ø ${l.avg}</small></button>`).join('');
-  $('lineup').textContent = slots.length > 1 ? slots.map((s, i) => slotName(s, i)).join('  gegen  ') : `${slotName(me, 0)} spielt allein`;
-  // starter chips
-  if (starterSel >= slots.length) starterSel = 0;
-  $('starterChips').innerHTML = slots.map((s, i) => `<button type="button" class="chip ${starterSel === i ? 'on' : ''}" data-st="${i}">${esc(slotName(s, i))}</button>`).join('') + (slots.length > 1 ? `<button type="button" class="chip ${starterSel === -1 ? 'on' : ''}" data-st="-1">Zufall</button>` : '');
-  if (!renderSetup.gm) { renderSetup.gm = true; const el = document.querySelector(`input[name=gmode][value="${store.get('gmode', 'x01')}"]`); if (el) el.checked = true; }
-  const c = store.get('cfg', null);
-  if (c && !renderSetup.done) {
-    renderSetup.done = true;
-    const setRadio = (name, v) => { const el = document.querySelector(`input[name=${name}][value="${v}"]`); if (el) el.checked = true; };
-    setRadio('start', [301, 501, 701].includes(c.start) ? c.start : 'custom');
-    if (![301, 501, 701].includes(c.start)) $('customStart').value = c.start;
+const setRadio = (name, v) => { const el = document.querySelector(`input[name=${name}][value="${v}"]`); if (el) el.checked = true; };
+const radio = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+const human = (x) => x.type === 'profile' || x.type === 'guest';
+// game choice: "501", "301", "701", "custom" are X01, everything else is a party mode
+const gmode = () => (PARTY[radio('game')] ? radio('game') : 'x01');
+const startValue = () => (radio('game') === 'custom' ? Math.max(21, Math.min(9999, parseInt($('customStart').value) || 501)) : +radio('game'));
+let restored = false;
+function restoreSetup() { // last used rules
+  if (restored) return; restored = true;
+  const c = store.get('cfg', null), g = store.get('gmode', 'x01');
+  if (c) {
+    const known = [301, 501, 701].includes(c.start);
+    setRadio('game', known ? c.start : 'custom'); if (!known) $('customStart').value = c.start;
     setRadio('out', c.out); setRadio('in', c.in); $('legs').value = c.legs; $('sets').value = c.sets;
   }
-  $('optCaller').checked = opts.caller; $('optAutoConfirm').checked = opts.autoConfirm; $('optAskDarts').checked = opts.askDarts !== false; $('optFx').checked = opts.fx !== false;
-  $('customStart').classList.toggle('hidden', document.querySelector('input[name=start]:checked').value !== 'custom');
-  syncGmode();
+  if (PARTY[g]) setRadio('game', g);
+}
+function renderSetup() {
+  restoreSetup();
+  const ps = players();
+  slots = (slots || []).filter((x) => x.type !== 'profile' || player(x.pid));
+  if (!slots.some(human)) slots.unshift(defaultSlot());
+  slots = [...slots.filter(human), ...slots.filter((x) => !human(x))].slice(0, 4);
+  const nr = (i) => (slots.length > 1 && i >= 0 ? `<em>${i + 1}</em>` : '');
+  const tile = (key, i, face, name, sub = '', cls = '') => `<button type="button" class="tile ${i >= 0 ? 'on' : ''} ${cls}" data-w="${key}" aria-pressed="${i >= 0}">${nr(i)}${face}<b>${esc(name)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`;
+  const find = (f) => slots.findIndex(f), bot = slots.find((x) => x.type === 'bot');
+  $('whoTiles').innerHTML = ps.map((p) => tile('p:' + p.id, find((x) => x.pid === p.id), av(p), p.name)).join('') +
+    slots.map((x, i) => (x.type === 'guest' ? tile('x:' + i, i, '<i class="av ghost">G</i>', slotName(x, i)) : '')).join('') +
+    tile('bot', find((x) => x.type === 'bot'), `<i class="av botav">${icon('bot')}</i>`, 'KI', bot ? levelById(bot.level).name : 'Computer') +
+    tile('online', find((x) => x.type === 'online'), `<i class="av onav">${icon('globe')}</i>`, 'Online', 'per Link') +
+    tile('g', -1, '<i class="av ghost">+</i>', 'Gast', '', 'add') + tile('new', -1, '<i class="av ghost">+</i>', 'Neuer Spieler', '', 'add');
+  $('botPick').classList.toggle('hidden', !bot);
+  $('botChips').innerHTML = LEVELS.map((l) => `<button type="button" class="chip ${bot && bot.level === l.id ? 'on' : ''}" data-lvl="${l.id}">${esc(l.name)} <small>Ø ${l.avg}</small></button>`).join('');
+  if (starterSel >= slots.length) starterSel = 0;
+  $('starterBox').classList.toggle('hidden', slots.length < 2);
+  $('starterChips').innerHTML = slots.map((x, i) => `<button type="button" class="chip ${starterSel === i ? 'on' : ''}" data-st="${i}">${esc(slotName(x, i))}</button>`).join('') + `<button type="button" class="chip ${starterSel === -1 ? 'on' : ''}" data-st="-1">Zufall</button>`;
+  const n = activeCams().length;
+  $('autoRow').classList.toggle('hidden', !n); $('autoRowTxt').textContent = `${n} Kamera${n > 1 ? 's' : ''} bereit`;
   renderSummary();
 }
-const gmode = () => document.querySelector('input[name=gmode]:checked')?.value || 'x01';
-function syncGmode() {
-  const m = gmode();
-  $('setup').classList.toggle('party-mode', m !== 'x01');
-  $('gmodeDesc').textContent = m === 'x01' ? '301, 501, 701 oder eigene Startzahl mit Legs und Sets.' : PARTY[m].desc;
-}
 function renderSummary() {
-  const sv = document.querySelector('input[name=start]:checked').value;
-  const start = sv === 'custom' ? $('customStart').value : sv;
-  const out = { double: 'Double Out', single: 'Single Out', master: 'Master Out' }[document.querySelector('input[name=out]:checked').value];
-  const legs = +$('legs').value || 1, sets = +$('sets').value || 0;
-  if (gmode() !== 'x01') { $('setupSummary').innerHTML = `<b>${esc(PARTY[gmode()].name)}</b><br><span>${esc($('lineup').textContent)}</span>`; return; }
-  $('setupSummary').innerHTML = `<b>${esc(start)}</b> · ${out} · ${sets ? `First to ${sets} Sets (je ${legs} Legs)` : `First to ${legs} Leg${legs > 1 ? 's' : ''}`}<br><span>${esc($('lineup').textContent)}</span>`;
+  const m = gmode(), party = m !== 'x01', legs = +$('legs').value || 1, sets = +$('sets').value || 0;
+  $('setup').classList.toggle('party-mode', party);
+  $('customStart').classList.toggle('hidden', radio('game') !== 'custom');
+  $('gmodeDesc').textContent = party ? PARTY[m].desc : '';
+  const out = { double: 'Double Out', single: 'Single Out', master: 'Master Out' }[radio('out')];
+  const who = starterSel === -1 ? 'Zufall beginnt' : `${slotName(slots[starterSel], starterSel)} beginnt`;
+  $('rulesTxt').textContent = [...(party ? [] : [out, ...(radio('in') === 'double' ? ['Double In'] : []), ...(sets ? [`${sets} Sets`] : [])]), ...(slots.length > 1 ? [who] : [])].join(' · ');
+  $('setupSummary').innerHTML = `<b>${party ? esc(PARTY[m].name) : `${startValue()} · First to ${sets ? `${sets} Set${sets > 1 ? 's' : ''}` : legs}`}</b><span>${esc(slotLine(slots))}</span>`;
+  $('setupGo').textContent = slots.some((x) => x.type === 'online') ? 'Gegner einladen' : 'Spiel starten';
 }
-$('meTiles').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-me]'); if (!b) return;
-  const v = b.dataset.me;
-  if (v === 'new') return askName((p) => { slots[0] = { type: 'profile', pid: p.id }; dedupe(); renderSetup(); });
-  slots[0] = v === 'g' ? { type: 'guest', name: 'Spieler 1' } : { type: 'profile', pid: v.slice(2) };
-  if (slots[0].type === 'profile') store.set('dashPid', slots[0].pid);
-  dedupe(); renderSetup();
-});
-function dedupe() { // the chosen player can't also be an opponent
-  const me = slots[0];
-  slots = [me, ...slots.slice(1).filter((o) => !(o.type === 'profile' && me.type === 'profile' && o.pid === me.pid))];
-}
-$('oppTiles').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-opp]'); if (!b) return;
-  const v = b.dataset.opp, opps = slots.slice(1);
-  const full = slots.length >= 4;
-  if (v === 'online') { slots = opps.some((o) => o.type === 'online') ? [slots[0]] : [slots[0], { type: 'online' }]; return renderSetup(); }
-  slots = slots.filter((o) => o.type !== 'online');
-  if (v === 'solo') slots = [slots[0]];
-  else if (v === 'bot') { const i = opps.findIndex((o) => o.type === 'bot'); if (i >= 0) slots.splice(i + 1, 1); else if (!full) slots.push({ type: 'bot', level: botLevel }); }
-  else if (v === 'g') { if (opps.some((o) => o.type === 'guest')) slots = slots.filter((o, k) => !k || o.type !== 'guest'); else if (!full) slots.push({ type: 'guest', name: 'Gast' }); }
-  else if (v === 'new') { if (!full) askName((p) => { slots.push({ type: 'profile', pid: p.id }); renderSetup(); }); return; }
-  else { const pid = v.slice(2), i = opps.findIndex((o) => o.type === 'profile' && o.pid === pid); if (i >= 0) slots.splice(i + 1, 1); else if (!full) slots.push({ type: 'profile', pid }); }
-  if (full && !b.classList.contains('on') && v !== 'solo') toast('Maximal 4 Spieler');
+// one list for everybody: tap to join, tap again to leave; the order of taps is the order of play
+$('whoTiles').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-w]'); if (!b) return;
+  const w = b.dataset.w, full = () => slots.length >= 4 && (toast('Maximal 4 Spieler'), true);
+  const drop = (i) => { if (human(slots[i]) && slots.filter(human).length === 1) return toast('Mindestens ein Spieler muss dabei sein'); slots.splice(i, 1); };
+  const add = (x) => { slots = slots.filter((o) => o.type !== 'online'); if (!full()) slots.push(x); };
+  if (w === 'new') {
+    if (slots.length >= 4) return full();
+    return askName((p) => { const x = { type: 'profile', pid: p.id }; if (slots.length === 1 && slots[0].type === 'guest') slots = [x]; else add(x); renderSetup(); });
+  }
+  if (w === 'online') slots = slots.some((x) => x.type === 'online') ? [slots[0]] : [slots[0], { type: 'online' }];
+  else if (w === 'g') { const n = slots.filter((x) => x.type === 'guest').length; add({ type: 'guest', name: n ? `Gast ${n + 1}` : 'Gast' }); }
+  else if (w === 'bot') { const i = slots.findIndex((x) => x.type === 'bot'); if (i >= 0) drop(i); else add({ type: 'bot', level: botLevel }); }
+  else if (w[0] === 'x') drop(+w.slice(2));
+  else { const pid = w.slice(2), i = slots.findIndex((x) => x.pid === pid); if (i >= 0) drop(i); else add({ type: 'profile', pid }); }
   renderSetup();
 });
 $('botChips').onclick = (e) => {
@@ -321,10 +353,7 @@ $('botChips').onclick = (e) => {
   renderSetup();
 };
 $('starterChips').onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; starterSel = +b.dataset.st; renderSetup(); };
-$('setup').addEventListener('input', (e) => {
-  if (e.target.classList.contains('guestname')) { const s = slots[+e.target.dataset.i]; if (s) s.name = e.target.value; $('lineup').textContent = slots.length > 1 ? slots.map((x, i) => slotName(x, i)).join('  gegen  ') : `${slotName(slots[0], 0)} spielt allein`; }
-  renderSummary();
-});
+$('setup').addEventListener('input', renderSummary);
 $('setup').addEventListener('click', (e) => {
   const b = e.target.closest('[data-step]'); if (!b) return;
   const [id, d] = b.dataset.step.split(':'), el = $(id);
@@ -338,21 +367,13 @@ function askName(cb) {
     $('anName').onkeydown = (e) => { if (e.key === 'Enter') ok(); };
   });
 }
-$('setup').addEventListener('change', (e) => {
-  if (e.target.name === 'start') $('customStart').classList.toggle('hidden', e.target.value !== 'custom');
-  if (e.target.name === 'gmode') { syncGmode(); store.set('gmode', e.target.value); }
-  renderSummary();
-});
+$('setup').addEventListener('change', (e) => { if (e.target.name === 'game') store.set('gmode', gmode()); renderSummary(); });
 $('setup').addEventListener('submit', (e) => {
   e.preventDefault();
-  const sv = document.querySelector('input[name=start]:checked').value;
   const cfg = {
-    start: sv === 'custom' ? Math.max(21, Math.min(9999, parseInt($('customStart').value) || 501)) : +sv,
-    out: document.querySelector('input[name=out]:checked').value, in: document.querySelector('input[name=in]:checked').value,
+    start: startValue(), out: radio('out'), in: radio('in'),
     legs: Math.max(1, parseInt($('legs').value) || 1), sets: Math.max(0, parseInt($('sets').value) || 0), starter: starterSel,
   };
-  opts = { caller: $('optCaller').checked, autoConfirm: $('optAutoConfirm').checked, askDarts: $('optAskDarts').checked, fx: $('optFx').checked };
-  store.set('opts', opts);
   if (gmode() !== 'x01') {
     if (slots.some((x) => x.type === 'online')) return toast('Online geht bisher nur mit X01');
     if (gmode() === 'killer' && slots.length < 2) return toast('Killer braucht mindestens 2 Spieler');
@@ -360,11 +381,13 @@ $('setup').addEventListener('submit', (e) => {
     store.set('slots', sl);
     return startParty(gmode(), sl.map((s, i) => ({ name: slotName(s, i), pid: s.type === 'profile' ? s.pid : null, bot: s.type === 'bot' ? s.level : null })), starterSel);
   }
-  if ($('optAuto').checked) mode = 'auto';
+  // connected cameras count by themselves; without a camera the autoscore tab would be a dead end
+  if (activeCams().length && $('optAuto').checked) mode = 'auto'; else if (mode === 'auto') mode = 'darts';
   if (slots.some((x) => x.type === 'online')) return startOnlineHost(cfg, slots[0]);
   startMatch(cfg, slots);
 });
 function startMatch(cfg, sl) {
+  if (match && !st.over) saveStats(false); // an unfinished game still counts in the statistics
   sl = sl.filter((s) => s.type !== 'profile' || player(s.pid));
   if (!sl.length) sl = [{ type: 'guest', name: 'Spieler 1' }];
   slots = sl.map((s) => ({ ...s })); store.set('slots', slots); store.set('cfg', cfg); store.set('setup2', { cfg, slots });
@@ -375,7 +398,7 @@ function startMatch(cfg, sl) {
     start: cfg.start, out: cfg.out, in: cfg.in, legs: cfg.legs, sets: cfg.sets, firstStarter: starter,
     players: sl.map((s, i) => ({ name: slotName(s, i), pid: s.type === 'profile' ? s.pid : null, bot: s.type === 'bot' ? s.level : null })),
   });
-  turn = []; typed = '';
+  turn = [];
   saveMatch();
   setMode(mode);
   show('game');
@@ -400,7 +423,8 @@ let openPid = null;
 function renderPlayers() {
   renderBackupBox();
   const ps = players();
-  $('plist').innerHTML = ps.length ? ps.map((p) => { const s = summary(p.id); return `<button class="pcardbtn ${p.id === openPid ? 'on' : ''}" data-pid="${p.id}"><i class="av" style="background:${p.color}">${esc(p.name[0] || '?')}</i><b>${esc(p.name)}</b><span>${s.played ? `Ø ${fmt(s.avg, 2)} · ${s.played} Spiele` : 'noch keine Spiele'}</span></button>`; }).join('') : '<p class="hint">Noch keine Spieler. Leg oben deinen Account an.</p>';
+  $('plist').innerHTML = ps.length ? ps.map((p) => { const s = summary(p.id); return `<button class="pcardbtn ${p.id === openPid ? 'on' : ''}" data-pid="${p.id}"><i class="av" style="background:${p.color}">${esc(p.name[0] || '?')}</i><b>${esc(p.name)}</b><span>${s.played ? `Ø ${fmt(s.avg, 2)} · ${s.played} Spiele` : 'noch keine Spiele'}</span></button>`; }).join('') : '';
+  $('plist').insertAdjacentHTML('beforeend', `<button class="pcardbtn add" data-pid=""><i class="av ghost">+</i><b>Neuer Spieler</b><span>nur ein Name nötig</span></button>`);
   const p = openPid && player(openPid);
   if (!p) { $('pdetail').innerHTML = ''; return; }
   const s = summary(p.id), hm = heatmapSVG(s.hits, s.pts);
@@ -412,7 +436,7 @@ function renderPlayers() {
     <button class="ghost" id="pdRename">Umbenennen</button><button class="danger" id="pdDel">Löschen</button></div>
     <div class="kpis">${kpiHtml(s)}</div>
     <div class="dashgrid">
-      <article class="card"><h3>Heatmap</h3>${hm.total ? hm.svg + `<p class="hint center">${hm.total} Einzeldarts${hm.miss ? ` · ${hm.miss} daneben` : ''}${s.pts.length ? ' · blaue Punkte = genau getippte Treffer' : ''}</p>` : '<p class="hint">Die Heatmap braucht Dart-für-Dart-Eingaben („Einzeldarts“, Board antippen oder Autoscore).</p>'}
+      <article class="card"><h3>Heatmap</h3>${hm.total ? hm.svg + `<p class="hint center">${hm.total} Einzeldarts${hm.miss ? ` · ${hm.miss} daneben` : ''}${s.pts.length ? ' · weiße Punkte = genau getippte Treffer' : ''}</p>` : '<p class="hint">Die Heatmap braucht Dart-für-Dart-Eingaben (Einzeldarts oder Autoscore).</p>'}
         ${hm.total ? `<div class="tophits">${Object.entries(s.hits).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([l, c]) => `<span>${l} <b>${Math.round((c / hm.total) * 100)}%</b></span>`).join('')}</div>` : ''}</article>
       <article class="card"><h3>Average-Verlauf</h3><div class="trend" id="pdTrend"></div>
         <h3>Training-Bestwerte</h3><div class="recs"><div><span>Around the Clock</span><b>${atc ?? '–'}</b><small>Darts</small></div><div><span>Bob's 27</span><b>${bobs ?? '–'}</b><small>Punkte</small></div><div><span>Checkout-Training</span><b>${co != null ? co + ' %' : '–'}</b><small>Quote</small></div></div></article>
@@ -427,10 +451,7 @@ function renderPlayers() {
     $('dlNo').onclick = closeModal; $('dlOk').onclick = () => { deletePlayer(p.id); openPid = null; closeModal(); renderPlayers(); toast('In den Papierkorb gelegt'); };
   });
 }
-$('plist').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (!b) return; openPid = openPid === b.dataset.pid ? null : b.dataset.pid; renderPlayers(); if (openPid) $('pdetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-const create = () => { try { const p = createPlayer($('newName').value); $('newName').value = ''; openPid = p.id; renderPlayers(); toast(`${p.name} angelegt`); } catch (e) { toast(e.message); } };
-$('createBtn').onclick = create;
-$('newName').onkeydown = (e) => { if (e.key === 'Enter') create(); };
+$('plist').onclick = (e) => { const b = e.target.closest('[data-pid]'); if (!b) return; if (!b.dataset.pid) return askName((p) => { openPid = p.id; renderPlayers(); }); openPid = openPid === b.dataset.pid ? null : b.dataset.pid; renderPlayers(); if (openPid) $('pdetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 initSafety({ $, esc, toast, modal, closeModal, refresh: () => { if (screen === 'players') renderPlayers(); else if (screen === 'home') renderDashboard(); } });
 
 // =====================================================================
@@ -446,8 +467,7 @@ initTrainUI({ $, esc, fmtDate, store, say, keepAwake, modal, closeModal, toast,
 let match = store.get('match', null);
 let st = match ? replay(match) : null;
 let turn = []; // current visit darts: {throw, pos?, obs?, corrected?, source}
-let typed = '';
-let mode = store.get('mode', 'total');
+let mode = store.get('mode', 'darts') === 'auto' ? 'auto' : 'darts'; // older versions also stored 'total'
 let mult = 1;
 let botBusy = false;
 function saveMatch() { store.set('match', match); }
@@ -488,9 +508,9 @@ function render() {
       <div class="stats"><div class="leg"><b>${fmt(legAvg(p.stats))}</b>Leg Ø</div>${S.sets ? `<div><b>${fmt(setAvg(p.stats))}</b>Set Ø</div>` : ''}<div><b>${fmt(avg(p.stats))}</b>Match Ø</div><div><b>${p.stats.legDarts}</b>Darts</div><div><b>${last}</b>Letzte</div></div>
       ${active && botBusy ? '<div class="botthink">KI wirft …</div>' : ''}
     </article>`;
-  }).join('') + `<div class="legline">${S.start} · ${S.out === 'double' ? 'Double Out' : S.out === 'master' ? 'Master Out' : 'Single Out'} · Leg ${st.legIdx + 1} · First to ${S.legs} Leg${S.legs > 1 ? 's' : ''}${S.sets ? ` · First to ${S.sets} Sets` : ''}</div>`;
+  }).join('');
+  $('gameInfo').textContent = `${S.start} · ${S.out === 'double' ? 'Double Out' : S.out === 'master' ? 'Master Out' : 'Single Out'} · Leg ${st.legIdx + 1} · ${S.sets ? `First to ${S.sets} Sets` : `First to ${S.legs}`}`;
   renderSlots(tv);
-  renderTyped();
   $('undoBtn').disabled = botBusy || (!turn.length && !match.legs.some((l) => l.visits.length));
   document.querySelectorAll('.inputs .pane button').forEach((b) => (b.disabled = isBotTurn()));
   renderAutoStatus();
@@ -528,56 +548,12 @@ $('slots').onclick = async (e) => {
 function setMode(m) {
   mode = m; store.set('mode', m);
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.mode === m));
-  ['total', 'darts', 'auto'].forEach((x) => $('pane-' + x).classList.toggle('hidden', x !== m));
-  $('game').classList.toggle('m-darts', m === 'darts');
-  if (m === 'total' && turn.length && !isBotTurn()) { turn = []; }
+  $('pane-darts').classList.toggle('hidden', m !== 'darts'); $('pane-auto').classList.toggle('hidden', m !== 'auto');
+  $('undoBtn').classList.toggle('hidden', m === 'darts'); // the pad has its own back button
   if (m === 'auto') { ensureDetecting(); }
   render();
 }
 document.querySelectorAll('.tab').forEach((t) => (t.onclick = () => setMode(t.dataset.mode)));
-
-// ----- total keypad -----
-const QUICK = [26, 41, 45, 60, 81, 85, 95, 100, 140, 180];
-$('keypad').innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('') + `<button data-k="bk" class="bk">⌫</button><button data-k="0">0</button><button data-k="ok" class="ok">OK</button>`;
-$('quick').innerHTML = QUICK.map((n) => `<button data-q="${n}" class="${n === 180 ? 'gold' : n >= 100 ? 'ton' : ''}">${n}</button>`).join('') + `<button class="nos" data-q="0">No Score</button><button class="wide co" data-q="rest">Check-out (Rest)</button>`;
-$('keypad').onclick = (e) => { const b = e.target.closest('button'); if (b) key(b.dataset.k); };
-$('quick').onclick = (e) => {
-  const b = e.target.closest('button'); if (!b || isBotTurn()) return;
-  submitTotal(b.dataset.q === 'rest' ? curPlayer().rest : +b.dataset.q);
-};
-function key(k) {
-  if (isBotTurn() || !match || st.over) return;
-  if (k === 'bk') typed = typed.slice(0, -1);
-  else if (k === 'ok') return submitTotal(parseInt(typed || '0', 10));
-  else if (typed.length < 3) typed = (typed + k).replace(/^0+(?=\d)/, '');
-  renderTyped();
-}
-function renderTyped(err) {
-  $('typed').textContent = typed || '0';
-  const d = $('typed').parentElement;
-  d.classList.toggle('err', !!err);
-  $('typedHint').textContent = err || (match && !st.over ? `${curPlayer().name} wirft · Rest ${curPlayer().rest}` : '');
-}
-async function submitTotal(total) {
-  if (!match || st.over || isBotTurn()) return;
-  let v = visitFromTotal(st, total);
-  if (v.error) { renderTyped(v.error); return; }
-  if (v.finish && v.minDarts < 3 && opts.askDarts !== false) {
-    const n = await askDarts(v.minDarts);
-    if (!n) return;
-    v = visitFromTotal(st, total, n);
-  }
-  typed = '';
-  commitVisit(v);
-}
-function askDarts(min) {
-  return new Promise((res) => {
-    const opts2 = [1, 2, 3].filter((n) => n >= min);
-    modal(`<h2>Check-out!</h2><p>Mit wie vielen Darts gecheckt?</p><div class="choice">${opts2.map((n) => `<button class="primary" data-n="${n}">${n}</button>`).join('')}</div><div class="actions"><button class="ghost" data-n="0">Abbrechen</button></div>`, (el) => {
-      el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; closeModal(); res(+b.dataset.n); };
-    });
-  });
-}
 
 // ----- per-dart input: 20 numbers + 25, Double/Triple toggles, Miss, Back -----
 function renderNums() {
@@ -675,21 +651,19 @@ $('undoBtn').onclick = () => {
 document.addEventListener('keydown', (e) => {
   if (screen !== 'game' || !$('modal').classList.contains('hidden') || e.target.matches('input,select,textarea')) return;
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); return $('undoBtn').click(); }
-  if (mode !== 'total') return;
-  if (/^\d$/.test(e.key)) key(e.key);
-  else if (e.key === 'Backspace') key('bk');
-  else if (e.key === 'Enter') key('ok');
 });
 
 // ----- bot -----
 async function maybeBot() {
   if (!isRealBot() || botBusy) return;
+  const m = match;
   botBusy = true; turn = []; render();
   await sleep(900);
-  const level = curPlayer().bot, out = st.settings.out;
   try {
+    if (match !== m) return;
+    const level = curPlayer().bot, out = st.settings.out;
     for (let i = 0; i < 3; i++) {
-      if (!match || screen === 'home') break;
+      if (match !== m) return;
       const v = turnVisit();
       const p = curPlayer();
       const rest = v ? p.rest - v.total : p.rest;
@@ -704,8 +678,9 @@ async function maybeBot() {
     await sleep(700);
   } finally {
     botBusy = false;
+    if (match && match !== m) setTimeout(maybeBot, 0);
   }
-  if (match && turn.length) commitTurn();
+  if (match === m && turn.length) commitTurn();
 }
 
 // ----- stats & winner -----
@@ -729,9 +704,8 @@ function statsTable() {
     ${row('Überworfen', (s) => s.busts)}
   </tbody></table>`;
 }
-$('statsBtn').onclick = () => { if (!match) return; modal(`<h2>Statistik</h2>${statsTable()}<div class="actions"><button class="ghost" id="mAbort">Spiel beenden</button><button class="primary" id="mClose">Schließen</button></div>`, () => {
+$('statsBtn').onclick = () => { if (!match) return; modal(`<h2>Statistik</h2>${statsTable()}<div class="actions"><button class="primary" id="mClose">Schließen</button></div>`, () => {
   $('mClose').onclick = closeModal;
-  $('mAbort').onclick = () => { if (match.online) netSend({ t: 'quit' }); saveStats(false); closeModal(); match = null; store.del('match'); toast('Spiel beendet, Statistik gespeichert'); show('home'); };
 }); };
 $('sheetBtn').onclick = () => {
   if (!match) return;
@@ -827,9 +801,9 @@ function openPicker({ pos, title = 'Treffer', allowDelete = false } = {}) {
 // CAMERAS & AUTOSCORE
 // =====================================================================
 const cams = {
-  remote: { id: 'remote', slot: 1, name: 'Handy 1', video: $('vRemote'), ov: $('ovRemote'), st: $('stRemote'), ang: $('angRemote'), qr: $('qrBox'), stream: null, det: new Detector(), hits: [] },
-  remote2: { id: 'remote2', slot: 2, name: 'Handy 2', video: $('vRemote2'), ov: $('ovRemote2'), st: $('stRemote2'), ang: $('angRemote2'), qr: $('qrBox2'), stream: null, det: new Detector(), hits: [] },
-  local: { id: 'local', name: 'Tablet', video: $('vLocal'), ov: $('ovLocal'), st: $('stLocal'), ang: $('angLocal'), stream: null, det: new Detector(), hits: [] },
+  remote: { id: 'remote', slot: 1, name: 'Handy 1', video: $('vRemote'), ov: $('ovRemote'), st: $('stRemote'), ang: $('angRemote'), ph: $('qrBox'), stream: null, det: new Detector(), hits: [] },
+  remote2: { id: 'remote2', slot: 2, name: 'Handy 2', video: $('vRemote2'), ov: $('ovRemote2'), st: $('stRemote2'), ang: $('angRemote2'), ph: $('qrBox2'), stream: null, det: new Detector(), hits: [] },
+  local: { id: 'local', name: 'Dieses Gerät', video: $('vLocal'), ov: $('ovLocal'), st: $('stLocal'), ang: $('angLocal'), ph: $('qrLocal'), stream: null, det: new Detector(), hits: [] },
 };
 const phones = [cams.remote, cams.remote2];
 const camLog = []; // when phones connect and drop (goes into the diagnostic file)
@@ -861,7 +835,16 @@ function syncSensitivity() {
 }
 $('sens').oninput = (e) => { for (const c of Object.values(cams)) { learner.cam(c.id).sensitivity = e.target.value / 100; } learner.save(); syncSensitivity(); };
 const activeCams = () => Object.values(cams).filter((c) => c.use && c.stream && c.cal);
-function setCamStatus(c, txt, cls = '') { c.st.textContent = txt; c.st.className = 'status ' + cls; $('camDot').classList.toggle('on', Object.values(cams).some((x) => x.stream)); }
+function setCamStatus(c, txt, cls = '') { c.st.textContent = txt; c.st.className = 'status ' + cls; syncCams(); }
+// each card only shows what is possible right now
+function syncCams() {
+  for (const c of Object.values(cams)) { $('card' + c.id).classList.toggle('on', !!c.stream); c.ph.classList.toggle('hidden', !!c.stream); }
+  const n = phones.filter((c) => c.stream).length;
+  $('pairCard').classList.toggle('slim', n > 0); $('pairCard').classList.toggle('hidden', n === phones.length);
+  $('pairTitle').textContent = n ? 'Noch ein Handy?' : 'Handy als Kamera';
+  $('pairHint').textContent = pairError || (n ? 'Einfach denselben Code scannen. Zwei Blickwinkel sind genauer.' : 'Zwei Handys sind am genauesten. Beide scannen denselben Code.');
+  syncPills();
+}
 
 async function listCams() {
   try {
@@ -869,12 +852,14 @@ async function listCams() {
     const sel = $('camSelect'), saved = store.get('camDevice', '');
     sel.innerHTML = `<option value="">Rückkamera (Standard)</option>` + devs.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Kamera ' + (i + 1))}</option>`).join('');
     if (saved && devs.some((d) => d.deviceId === saved)) sel.value = saved;
+    sel.classList.toggle('hidden', devs.length < 2);
   } catch {}
 }
 async function startLocal() {
   const c = cams.local;
   if (!navigator.mediaDevices?.getUserMedia) { setCamStatus(c, 'Kamera braucht HTTPS oder localhost', 'err'); return; }
   stopLocal();
+  if (!c.use) { c.use = camUse.local = true; store.set('camUse', camUse); syncUse(); }
   const id = $('camSelect').value;
   try {
     c.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...(id ? { deviceId: { exact: id } } : { facingMode: 'environment' }), width: { ideal: 1280 }, height: { ideal: 720 } } });
@@ -893,37 +878,52 @@ $('calRemote').onclick = () => calibrate(cams.remote);
 $('calRemote2').onclick = () => calibrate(cams.remote2);
 
 // --- pairing (host) ---
-let host = null;
+let host = null, pairError = '';
 function startHost() {
   host?.destroy();
   const code = pairCode();
   $('pairCode').textContent = code;
-  document.querySelectorAll('.pcode').forEach((e) => { e.textContent = code; });
-  for (const c of phones) {
-    try {
-      const q = qrcode(0, 'M'); q.addData(remoteUrl(code, c.slot)); q.make();
-      c.qr.querySelector('.qrc').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
-    } catch { c.qr.querySelector('.qrc').textContent = 'QR nicht verfügbar'; }
-  }
-  const dropPhone = (c) => { camLog.push({ t: new Date().toISOString(), cam: c.id, ev: 'getrennt' }); c.stream = null; c.peer = null; c.video.srcObject = null; c.qr.classList.remove('hidden'); setCamStatus(c, 'getrennt · wartet'); renderCamStrip(); toast(`${c.name} getrennt – verbindet sich automatisch neu`); };
+  // one QR code for every phone: the tablet decides which camera it becomes
+  try {
+    const q = qrcode(0, 'M'); q.addData(remoteUrl(code)); q.make();
+    $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  } catch { $('qr').textContent = 'QR nicht verfügbar'; }
+  const dropPhone = (c) => { camLog.push({ t: new Date().toISOString(), cam: c.id, ev: 'getrennt' }); c.stream = null; c.peer = null; c.video.srcObject = null; setCamStatus(c, 'getrennt, verbindet neu …'); renderCamStrip(); toast(`${c.name} getrennt – verbindet sich automatisch neu`); };
+  // A phone keeps its place (Handy 1 or 2) when it reconnects, because the app learns per camera.
+  // Old links with a fixed slot still work; a new phone takes a free place, unclaimed ones first.
+  const phoneFor = (slot, dev) => {
+    const known = store.get('phoneSlots', {});
+    const c = phones.find((x) => x.slot === slot) || (dev && phones.find((x) => known[x.id] === dev))
+      || phones.find((x) => !x.stream && !known[x.id]) || phones.find((x) => !x.stream) || cams.remote;
+    if (dev) { for (const x of phones) if (known[x.id] === dev) delete known[x.id]; known[c.id] = dev; store.set('phoneSlots', known); }
+    return c;
+  };
   host = new PairHost(code, {
     onTv: (conn) => onTvConnected(conn),
     onStream: async (s, peerId, slot, call) => {
-      // the phone says which slot it is (from its QR code); old links without slot take the first free one
-      const c = slot === 2 ? cams.remote2 : slot === 1 ? cams.remote : (phones.find((x) => !x.stream) || cams.remote);
+      const c = phoneFor(slot, call?.metadata?.dev);
       camLog.push({ t: new Date().toISOString(), cam: c.id, ev: 'verbunden' });
       c.stream = s; c.peer = peerId; c.call = call; c.video.srcObject = s; await c.video.play().catch(() => {});
-      c.qr.classList.add('hidden'); c.det.resetReference();
+      c.det.resetReference();
       setCamStatus(c, c.cal ? 'verbunden · kalibriert' : 'verbunden · bitte kalibrieren', c.cal ? 'ok' : '');
       toast(`${c.name} verbunden`); ensureDetecting(); renderCamStrip(); refreshTvStreams(); autoSetupCam(c);
     },
     onClose: (peerId, call) => { for (const c of phones) if (c.peer === peerId && (!call || !c.call || c.call === call)) dropPhone(c); },
-    onStatus: (k, msg) => { for (const c of phones) if (!c.stream) setCamStatus(c, msg, k === 'error' ? 'err' : ''); },
+    onStatus: (k, msg) => { pairError = k === 'error' ? msg : ''; syncCams(); },
   });
 }
-const copyUrl = (slot) => { const u = remoteUrl(pairCode(), slot); navigator.clipboard?.writeText(u).then(() => toast('Link kopiert'), () => toast(u)); };
-$('copyLink').onclick = () => copyUrl(1);
-$('copyLink2').onclick = () => copyUrl(2);
+const shareUrl = (url, text) => (navigator.share ? navigator.share({ title: 'Dartapp', text, url }).catch(() => {}) : navigator.clipboard?.writeText(url).then(() => toast('Link kopiert'), () => toast(url)));
+$('copyLink').onclick = () => shareUrl(remoteUrl(pairCode()), 'Als Kamera für die Dartapp verbinden:');
+$('byCode').onclick = () => modal(`<h2>Mit Code verbinden</h2><p>Der Code steht auf dem anderen Gerät.</p><input id="bcCode" class="codein" maxlength="8" placeholder="ABC123" autocomplete="off" autocapitalize="characters" aria-label="Code">
+  <p>Was soll dieses Gerät sein?</p><div class="choice col"><button class="primary" data-as="cam">${icon('cam')}Kamera</button><button class="ghost" data-as="tv">${icon('tv')}Anzeige für den Spielstand</button><button class="ghost" data-as="online">${icon('globe')}Gegner im Online-Duell</button></div>
+  <div class="actions"><button class="ghost" id="bcNo">Abbrechen</button></div>`, (el) => {
+  $('bcNo').onclick = closeModal;
+  el.querySelector('.choice').onclick = (e) => {
+    const b = e.target.closest('[data-as]'), code = clean($('bcCode').value); if (!b) return;
+    if (code.length < 4) { toast('Bitte erst den Code eingeben'); return $('bcCode').focus(); }
+    location.href = `${location.pathname}?${b.dataset.as}=${code}`;
+  };
+});
 $('newCode').onclick = () => { newPairCode(); startHost(); };
 
 function renderCams() {
@@ -942,7 +942,7 @@ function calibrate(c) {
   modal(`<h2>${esc(c.name)} kalibrieren</h2>
     <p class="calstep" id="calStep"></p>
     <div class="calwrap"><canvas id="calCv" width="${W}" height="${H}"></canvas></div>
-    <div class="actions"><button class="primary" id="calAuto">✨ Automatisch erkennen</button><button class="ghost" id="calSnap">Neues Bild</button><button class="ghost" id="calReset">2 Punkte antippen</button><button class="ghost" id="calCancel">Abbrechen</button><button class="primary" id="calSave" disabled>Speichern</button></div>`, () => {
+    <div class="actions"><button class="primary" id="calAuto">Automatisch erkennen</button><button class="ghost" id="calSnap">Neues Bild</button><button class="ghost" id="calReset">2 Punkte antippen</button><button class="ghost" id="calCancel">Abbrechen</button><button class="primary" id="calSave" disabled>Speichern</button></div>`, () => {
     const cv = $('calCv'), ctx = cv.getContext('2d');
     const frame = document.createElement('canvas'); frame.width = W; frame.height = H;
     const snap = () => frame.getContext('2d').drawImage(v, 0, 0, W, H);
@@ -1056,7 +1056,7 @@ function drawOverlay(c) {
 function renderCamStrip() {
   const list = Object.values(cams).filter((c) => c.use && c.stream);
   $('camStrip').innerHTML = list.length ? list.map((c) => `<div class="vid"><video data-c="${c.id}" playsinline muted autoplay></video><canvas class="ov" data-c="${c.id}"></canvas><span class="label">${esc(c.name)}${c.cal ? '' : ' · nicht kalibriert'}</span></div>`).join('')
-    : `<div class="hint">Keine Kamera aktiv. Öffne <b>Kameras</b> oben, starte die Kamera und kalibriere sie.</div>`;
+    : `<div class="hint">Keine Kamera aktiv.</div>`;
   $('camStrip').querySelectorAll('video').forEach((v) => { v.srcObject = cams[v.dataset.c].stream; v.play().catch(() => {}); });
 }
 function drawStrip() {
@@ -1127,7 +1127,7 @@ function autoSetupCam(c, tries = 0) {
       if (!f.error) { applyCal(c, f.points, f.score, true); setCamStatus(c, 'läuft · automatisch kalibriert', 'ok'); toast(`${c.name}: Scheibe automatisch erkannt`); }
       else setCamStatus(c, 'Scheibe nicht automatisch gefunden · tippe „Kalibrieren“', 'err');
     }
-    renderCamStrip(); ensureDetecting();
+    renderCamStrip(); ensureDetecting(); renderAutoStatus();
   }, 600);
 }
 
@@ -1238,8 +1238,9 @@ function renderAutoStatus() {
   if (mode !== 'auto' || !match) return;
   const act = activeCams(), any = Object.values(cams).some((c) => c.stream);
   let s;
-  if (!any) s = 'Keine Kamera aktiv. Oben unter „Kameras“ starten.';
-  else if (!act.length) s = 'Kamera läuft, ist aber noch nicht kalibriert.';
+  $('pane-auto').classList.toggle('empty', !any);
+  if (!any) s = '';
+  else if (!act.length) s = 'Kamera läuft, hat die Scheibe aber noch nicht gefunden. Unter „Verbinden“ kalibrieren.';
   else if (isRemoteTurn()) s = `${curPlayer().name} ist online dran.`;
   else if (isBotTurn()) s = 'Die KI ist dran.';
   else {
@@ -1273,7 +1274,7 @@ function aiOn() { return ai.on && screen === 'model' && $('modal').classList.con
 $('aiBoard').innerHTML = boardSVG();
 $('aiStart').onclick = () => {
   if (!activeCams().length) {
-    toast(Object.values(cams).some((c) => c.stream) ? 'Kamera erst kalibrieren' : 'Erst unter „Kameras“ eine Kamera starten');
+    toast(Object.values(cams).some((c) => c.stream) ? 'Kamera erst kalibrieren' : 'Erst unter „Verbinden“ eine Kamera starten');
     show('cams'); return;
   }
   ai.on = true; ai.turn = []; ai.sel = -1; ai.check = false; for (const c of Object.values(cams)) c.det.keepSnaps = true; resetCams(); ensureDetecting(); renderAiCams(); renderAi();
@@ -1332,7 +1333,7 @@ function renderAi() {
   $('aiStart').classList.toggle('hidden', ai.on);
   $('aiHint').textContent = ai.on
     ? (ai.check ? 'Prüfe jeden Pfeil: „✓ Stimmt“ oder den richtigen Wert tippen. Dann „Bestätigen“ und Pfeile ziehen.' : 'Wirf 3 Pfeile. Danach tippst du ein, was es wirklich war.')
-    : act ? `${act} Kamera${act > 1 ? 's' : ''} bereit. Jede Runde macht die Erkennung für deinen Aufbau genauer.` : 'Starte zuerst unter „Kameras“ die Kamera. Kalibriert wird automatisch.';
+    : act ? `${act} Kamera${act > 1 ? 's' : ''} bereit. Jede Runde macht die Erkennung für deinen Aufbau genauer.` : 'Starte zuerst unter „Verbinden“ die Kamera. Kalibriert wird automatisch.';
   if (!ai.on) return;
   let h = '';
   for (let i = 0; i < 3; i++) {
@@ -1479,11 +1480,16 @@ $('mReset').onclick = () => modal(`<h2>Modell zurücksetzen?</h2><p>Alles Gelern
 // PHONE CAMERA MODE (?cam=CODE)
 // =====================================================================
 async function remoteMode(code) {
-  document.querySelector('.top nav').classList.add('hidden');
-  show('remote');
+    show('remote');
   let facing = 'environment', stream = null, client = null;
-  const slot = params.get('slot') === '2' ? 2 : 1, who = slot === 2 ? 'Handy 2 (rechts)' : 'Handy 1 (links)';
-  const status = (k, msg) => { $('rStatus').textContent = who + ' · ' + msg; $('rStatus').style.color = k === 'error' ? '#ff9a9a' : k === 'connected' ? '#7be0a2' : ''; };
+  const slot = +params.get('slot') || 0;
+  let dev = store.get('deviceId', ''); // lets the tablet recognise this phone again
+  if (!dev) { dev = Math.random().toString(36).slice(2, 12); store.set('deviceId', dev); }
+  const status = (k, msg) => {
+    $('rTitle').textContent = k === 'connected' ? 'Verbunden' : k === 'error' ? 'Nicht verbunden' : 'Verbinde …';
+    $('rStatus').textContent = k === 'connected' ? 'Stell das Handy quer neben das Board. Das ganze Board soll das Bild füllen. Lass diese Seite offen.' : msg;
+    document.body.dataset.link = k;
+  };
   const start = async () => {
     if (!navigator.mediaDevices?.getUserMedia) { status('error', 'Kamera braucht HTTPS. Öffne den Link über https://'); return; }
     try {
@@ -1493,7 +1499,7 @@ async function remoteMode(code) {
       $('rStart').classList.add('hidden');
       keepAwake();
       if (client) client.replaceStream(stream);
-      else client = new PairClient(code, stream, { onStatus: status, slot });
+      else client = new PairClient(code, stream, { onStatus: status, slot, dev });
       // the phone stops the camera on its own sometimes (screen lock, other app): start it again
       stream.getVideoTracks()[0]?.addEventListener('ended', () => setTimeout(start, 500));
     } catch (e) { status('error', 'Kein Kamerazugriff: ' + e.name); }
@@ -1533,7 +1539,7 @@ function startOnlineHost(cfg, me) {
     <div class="invite"><div class="qrbox">${qrSvg(url)}</div><div><p class="code">${code}</p><p class="hint small">${esc(url)}</p>
     <div class="actions"><button class="primary" id="olShare">Link teilen</button><button class="ghost" id="olCopy">Kopieren</button></div></div></div>
     <p class="calstep" id="olStatus">Raum wird geöffnet …</p><div class="actions"><button class="ghost" id="olCancel">Abbrechen</button></div>`, () => {
-    $('olShare').onclick = () => (navigator.share ? navigator.share({ title: 'Dart-Duell', text: 'Spiel Darts online gegen mich:', url }).catch(() => {}) : navigator.clipboard?.writeText(url).then(() => toast('Link kopiert')));
+    $('olShare').onclick = () => shareUrl(url, 'Spiel Darts online gegen mich:');
     $('olCopy').onclick = () => navigator.clipboard?.writeText(url).then(() => toast('Link kopiert'), () => toast(url));
     $('olCancel').onclick = () => { net?.destroy(); net = null; closeModal(); };
   });
@@ -1561,7 +1567,8 @@ function onlineMsg(m, ctx) {
       players: [{ name: slotName(me, 0), pid: me.type === 'profile' ? me.pid : null }, { name: String(m.name || 'Gegner').slice(0, 18), remote: true }],
     });
     match.online = { role: 'host', code: ctx.code };
-    turn = []; remoteTurn = []; typed = ''; saveMatch();
+    st = replay(match);
+    turn = []; remoteTurn = []; saveMatch();
     netSend({ t: 'start', match: guestView(match) });
     closeModal(); show('game');
     say(`Online-Spiel gegen ${m.name}. Game on.`);
@@ -1598,7 +1605,7 @@ function onlineJoin(code) {
     const ps = players();
     $('onSub').textContent = `Du wurdest zu einem Dart-Duell eingeladen (Raum ${code}). Wähle deinen Spieler oder leg einen neuen an. Deine Statistik wird auf diesem Gerät gespeichert.`;
     $('onTiles').innerHTML = ps.map((p) => `<button type="button" class="tile ${sel === p.id ? 'on' : ''}" data-p="${p.id}"><i class="av" style="background:${p.color}">${esc(p.name[0])}</i><b>${esc(p.name)}</b></button>`).join('') +
-      `<button type="button" class="tile ${sel === 'g' ? 'on' : ''}" data-p="g"><i class="av ghost">?</i><b>Gast</b></button><button type="button" class="tile add" data-p="new"><i class="av ghost">+</i><b>Neuer Spieler</b></button>` +
+      `<button type="button" class="tile ${sel === 'g' ? 'on' : ''}" data-p="g"><i class="av ghost">G</i><b>Gast</b></button><button type="button" class="tile add" data-p="new"><i class="av ghost">+</i><b>Neuer Spieler</b></button>` +
       (sel === 'g' ? `<input id="onGuest" class="guestname" maxlength="18" placeholder="Dein Name" value="${esc(store.get('guestName', ''))}">` : '');
   };
   draw();
@@ -1670,7 +1677,7 @@ function renderTV(s) {
       <div class="tvstats"><span>Leg Ø <b>${fmt(p.legAvg)}</b></span><span>Match Ø <b>${fmt(p.avg)}</b></span><span>Letzte <b>${p.last}</b></span></div>
     </div>`).join('') +
     `<div class="tvturn">${[0, 1, 2].map((i) => `<span class="${s.turn[i] ? 'f' : ''}">${s.turn[i] ? esc(s.turn[i]) : ''}</span>`).join('')}<em>${s.total ?? ''}</em></div>` +
-    (s.over ? `<div class="tvwin">🏆 ${esc(s.winner)} gewinnt!</div>` : '');
+    (s.over ? `<div class="tvwin">${esc(s.winner)} gewinnt!</div>` : '');
   // board fallback (no video): show the current darts on a board
   const marks = $('tvBoard').querySelector('.marks');
   if (marks) marks.innerHTML = (s.pos || []).filter(Boolean).map((p) => `<circle cx="${p.x}" cy="${-p.y}" r="7" fill="#2bd4ff" stroke="#000" stroke-width="2"/>`).join('');
@@ -1737,13 +1744,9 @@ window.dartDebug = { camLog, cams, trackCam, ai, learner, finalizeGroup, setMode
 // =====================================================================
 // BOOT
 // =====================================================================
-renderNums();
+renderNums(); setMode(mode);
 $('tvBoard').innerHTML = boardSVG();
-document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.mode === mode));
-['total', 'darts', 'auto'].forEach((x) => $('pane-' + x).classList.toggle('hidden', x !== mode));
-$('game').classList.toggle('m-darts', mode === 'darts');
 renderCamStrip();
-const clean = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
 if (params.get('cam')) remoteMode(clean(params.get('cam')));
 else if (params.get('tv')) tvRemoteMode(clean(params.get('tv')));
 else {

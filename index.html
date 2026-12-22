@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Dartapp</title>
-<meta name="claude:search" content="Dart-Scorer für 301 und 501 im 1-gegen-1 mit großen Restpunkten, Checkout-Wegen, Statistik und KI-Gegner in sieben Stufen. Punkte tippt man als Summe oder Dart für Dart ein. Dunkle Tablet-Ansicht in Dartboard-Farben, mit Kamera-Autoscore, der aus Korrekturen lernt.">
+<meta name="claude:search" content="Dart-Scorer für 301 und 501 im 1-gegen-1 mit großen Restpunkten, Checkout-Wegen, Statistik und KI-Gegner in sieben Stufen. Punkte tippt man Dart für Dart ein. Dunkelblaue Tablet-Ansicht mit kräftigen Farbflächen, mit Kamera-Autoscore, der aus Korrekturen lernt.">
 <meta name="description" content="Dart-Scorer für 501/301 mit 1-gegen-1-Ansicht, Checkout-Wegen, KI-Bot und Kamera-Autoscore, der aus Korrekturen lernt.">
-<meta name="theme-color" content="#0e1411">
+<meta name="theme-color" content="#050b1f">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -14,44 +14,42 @@
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></symbol><symbol id="i-train" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V11M12 20V4M19 20v-6"/></symbol><symbol id="i-stats" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 3 8-9"/><path d="M15 5h5v5"/></symbol><symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="12" height="16" rx="2"/><path d="M18.5 8.5a5 5 0 0 1 0 7M7.5 16.5h3"/></symbol><symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.500s7 2.1 8 6.5"/></symbol><symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.500s5.7 1.9 6.5 5.500M16 4.500a3.5 3.5 0 0 1 0 7M18 14.800c1.8.7 3 2.4 3.5 5.2"/></symbol><symbol id="i-cam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></symbol><symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.500h2"/></symbol><symbol id="i-tv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol><symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3.5 6 3.5 9s-.5 6-3.5 9c-3-3-3.5-6-3.5-9s.5-6 3.5-9z"/></symbol><symbol id="i-bot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4M9 13v1.500M15 13v1.500M1.5 12v4M22.5 12v4"/><circle cx="12" cy="3.5" r="1" fill="currentColor"/></symbol><symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l6 6M10 4l-6 6M14 4l6 6M20 4l-6 6M4 14l6 6M10 14l-6 6"/><circle cx="17" cy="17" r="3.5"/></symbol><symbol id="i-brain" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="6"/><path d="M9.5 12.200l1.8 1.8 3.2-3.6"/></symbol><symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></symbol><symbol id="i-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></symbol><symbol id="i-more" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g fill="currentColor"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></g></symbol><symbol id="i-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5L3.5 9.5 8 14"/><path d="M4 9.500h10a6 6 0 0 1 0 12h-3"/></symbol><symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol><symbol id="i-door" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M15 8l4 4-4 4M19 12H9"/></symbol><symbol id="i-sound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.500v5h3.500L13 19V5L7.5 9.500z"/><path d="M16.5 9a4.5 4.5 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/></symbol><symbol id="i-full" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol><symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 6.500L12 3l4 3.5"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></symbol><symbol id="i-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M8 11.500l4 4 4-4M4 20h16"/></symbol></svg>
 <header class="top">
   <button class="brand" id="goHome" aria-label="Start">
-    <svg viewBox="0 0 40 40" width="30" height="30" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="#1d8a4b"/><circle cx="20" cy="20" r="14" fill="#efe3c4"/><circle cx="20" cy="20" r="9" fill="#d62f2f"/><circle cx="20" cy="20" r="3.5" fill="#111"/></svg>
+    <svg viewBox="0 0 40 40" width="30" height="30" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#1463ff"/><stop offset="1" stop-color="#1fdc84"/></linearGradient></defs><circle cx="20" cy="20" r="16.5" fill="none" stroke="url(#lg)" stroke-width="5"/><circle cx="20" cy="20" r="5.5" fill="#ff2d6f"/></svg>
     <span>Dartapp</span>
   </button>
-  <nav class="mainnav" aria-label="Hauptmenü">
-    <button id="navHome" class="nav"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg><span>Spielen</span></button>
-    <button id="navTrain" class="nav"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Training</span></button>
-    <button id="navStats" class="nav"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-6 4 3 7-9"/><path d="M15 5h4v4"/></svg><span>Statistik</span></button>
-    <button id="navPlayers" class="nav"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.4 3.5 5.2"/></svg><span>Spieler</span></button>
-    <button id="navMore" class="nav"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg><span>Mehr <i id="camDot" class="dot"></i></span></button>
-  </nav>
-  <div id="morePanel" class="morepanel hidden" role="menu">
-    <button id="navCams" class="moreitem" role="menuitem"><b>📷 Kameras</b><small>Autoscore: Kameras und Handys koppeln</small></button>
-    <button id="navModel" class="moreitem" role="menuitem"><b>🎯 KI-Training</b><small>Autoscore: Erkennung trainieren</small></button>
-    <button id="dOnline" class="moreitem" role="menuitem"><b>🌐 Online spielen</b><small>Duell per Link gegen einen Freund</small></button>
-    <button id="dTv" class="moreitem" role="menuitem"><b>📺 TV-Ansicht</b><small>Spielstand auf dem Fernseher</small></button>
-    <button id="moreBackup" class="moreitem" role="menuitem"><b>💾 Sicherung</b><small>Daten sichern, laden, Papierkorb</small></button>
-    <button id="navFull" class="moreitem" role="menuitem"><b>⛶ Vollbild</b><small>Ein- und ausschalten</small></button>
-  </div>
+  <button id="resumePill" class="resume hidden"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg><span>Zurück zum Spiel</span></button>
+  <button id="camPill" class="campill"><svg class="i" aria-hidden="true"><use href="#i-cam"/></svg><span id="camPillTxt">Verbinden</span><i id="camDot" class="dot"></i></button>
 </header>
+<nav class="mainnav" aria-label="Hauptmenü">
+  <button id="navHome" class="nav"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg><span>Spielen</span></button>
+  <button id="navTrain" class="nav"><svg class="i" aria-hidden="true"><use href="#i-train"/></svg><span>Training</span></button>
+  <button id="navStats" class="nav"><svg class="i" aria-hidden="true"><use href="#i-stats"/></svg><span>Statistik</span></button>
+  <button id="navCams" class="nav"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg><span>Verbinden</span></button>
+  <button id="navPlayers" class="nav"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><span>Profil</span></button>
+  </nav>
 
 <!-- ============ START ============ -->
 <main id="home" class="screen">
   <div id="backupBanner" class="banner hidden"></div>
-  <section class="dashhero">
-    <div>
-      <h1>Game on.</h1>
-      <p class="sub" id="dashSub">Tippe deine Punkte ein, spiel gegen Freunde oder die KI und verfolge deinen Average über jedes Spiel.</p>
-      <div class="actions">
-        <button id="dNew" class="primary big">Neues Spiel</button>
-        <button id="dResume" class="ghost big hidden">Weiterspielen</button>
-      </div>
-      <div class="quickstart" id="quickStart"></div>
-      <div class="homemini" id="homeMini"></div>
-    </div>
-    <div class="dashboard-board" id="dashBoard"></div>
-  </section>
+  <div class="homegrid">
+    <section class="play">
+      <div class="art" id="heroArt" aria-hidden="true"></div>
+      <h1 id="heroTitle">Jetzt spielen</h1>
+      <p id="heroSub"></p>
+      <div class="actions"><button id="heroGo" class="light big">Los geht’s</button><button id="dNew" class="glass big">Anpassen</button></div>
+    </section>
+    <section class="me" id="homeMe"></section>
+    <section class="ways" id="quickStart">
+      <button data-q="bot"><svg class="i" aria-hidden="true"><use href="#i-bot"/></svg><b>Gegen KI</b><small id="qBot"></small></button>
+      <button data-q="friends"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><b>Gegen Freunde</b><small>bis zu 4 Spieler</small></button>
+      <button data-q="online"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg><b>Online-Duell</b><small>per Link einladen</small></button>
+      <button data-q="party"><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg><b>Cricket &amp; mehr</b><small>5 weitere Spiele</small></button>
+    </section>
+    <section class="card homerecent"><div class="sechead"><h3>Letzte Spiele</h3><button class="linkbtn" data-show="stats">Alle Zahlen</button></div><div id="homeRecent"></div></section>
+  </div>
 </main>
 
 <!-- ============ CRICKET / PARTY ============ -->
@@ -59,111 +57,77 @@
 
 <!-- ============ STATISTIK ============ -->
 <main id="stats" class="screen hidden">
-  <section class="hero"><h1>Statistik</h1><p class="sub">Average, Verlauf, Bestenliste und Rekorde aller Spieler auf diesem Gerät.</p></section>
-  <section class="dashsec">
-    <div class="sechead"><h2 id="dashWho">Deine Zahlen</h2><select id="dashPlayer" aria-label="Spieler für das Dashboard"></select></div>
+  <section class="hero split"><h1>Statistik</h1><select id="dashPlayer" aria-label="Spieler"></select></section>
+  <div class="subtabs" id="statTabs" role="tablist"><button role="tab" data-tab="over">Überblick</button><button role="tab" data-tab="deep">Genauer</button><button role="tab" data-tab="vs">Vergleich</button></div>
+  <div data-pane="over">
     <div class="kpis" id="dashKpis"></div>
-  </section>
-  <section class="dashgrid">
-    <article class="card"><h3>Average-Verlauf</h3><div id="dashTrend" class="trend"></div></article>
-    <article class="card"><h3>Letzte Spiele</h3><div id="dashRecent"></div></article>
-  </section>
-  <section class="dashgrid">
-    <article class="card"><h3>Bestenliste (Average)</h3><div id="dashBoardList"></div></article>
-    <article class="card"><h3>Rekorde</h3><div id="dashRecords"></div></article>
-  </section>
-  <section class="dashsec">
-    <div class="sechead"><h2>Genauer hingeschaut</h2><select id="deepRange" aria-label="Zeitraum"><option value="0">Alle Spiele</option><option value="30">Letzte 30 Tage</option><option value="365">Letztes Jahr</option></select></div>
+    <section class="dashgrid">
+      <article class="card"><h3>Average-Verlauf</h3><div id="dashTrend" class="trend"></div></article>
+      <article class="card"><h3>Letzte Spiele</h3><div id="dashRecent"></div></article>
+    </section>
+  </div>
+  <div data-pane="deep">
+    <div class="sechead"><h2>Doppel, Finishes, Aufnahmen</h2><select id="deepRange" aria-label="Zeitraum"><option value="0">Alle Spiele</option><option value="30">Letzte 30 Tage</option><option value="365">Letztes Jahr</option></select></div>
     <div id="deepBox"></div>
-  </section>
-  <section class="card h2h">
-    <div class="sechead"><h3>Kopf an Kopf</h3><select id="h2hOpp" aria-label="Gegner"></select></div>
-    <div id="h2hBox"></div>
-  </section>
+    <article class="card heatcard"><h3>Heatmap</h3><div id="dashBoard"></div></article>
+  </div>
+  <div data-pane="vs">
+    <section class="card h2hcard"><div class="sechead"><h3>Kopf an Kopf</h3><select id="h2hOpp" aria-label="Gegner"></select></div><div id="h2hBox"></div></section>
+    <section class="dashgrid">
+      <article class="card"><h3>Bestenliste (Average)</h3><div id="dashBoardList"></div></article>
+      <article class="card"><h3>Rekorde</h3><div id="dashRecords"></div></article>
+    </section>
+  </div>
 </main>
 
 <!-- ============ SETUP ============ -->
 <main id="setupScr" class="screen hidden">
-  <section class="hero"><h1>Neues Spiel</h1><p class="sub">Spieler wählen, Modus einstellen, los.</p></section>
+  <section class="hero inline"><button class="ibtn" data-show="home" aria-label="Start"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg></button><h1>Neues Spiel</h1></section>
   <form id="setup" class="setup">
-    <fieldset class="players wide">
-      <legend>Wer spielt?</legend>
-      <div class="tiles" id="meTiles"></div>
-      <h4 class="sublg">Gegen wen?</h4>
-      <div class="tiles" id="oppTiles"></div>
-      <div id="botPick" class="botpick hidden"><span class="hint">Stärke der KI</span><div class="chips" id="botChips"></div></div>
-      <p class="lineup" id="lineup"></p>
-    </fieldset>
-    <fieldset class="wide">
-      <legend>Spielmodus</legend>
-      <div class="seg gmodes" id="gmodeSeg">
-        <label><input type="radio" name="gmode" value="x01" checked><span>X01</span></label>
-        <label><input type="radio" name="gmode" value="cricket"><span>Cricket</span></label>
-        <label><input type="radio" name="gmode" value="cutthroat"><span>Cut-Throat</span></label>
-        <label><input type="radio" name="gmode" value="shanghai"><span>Shanghai</span></label>
-        <label><input type="radio" name="gmode" value="halfit"><span>Half-It</span></label>
-        <label><input type="radio" name="gmode" value="killer"><span>Killer</span></label>
-      </div>
+    <section class="card">
+      <h2>Wer spielt mit?</h2>
+      <div class="tiles" id="whoTiles"></div>
+      <div id="botPick" class="botpick hidden"><h3>Stärke der KI</h3><div class="chips" id="botChips"></div></div>
+    </section>
+    <section class="card">
+      <h2>Was spielt ihr?</h2>
+      <div class="seg games"><label><input type="radio" name="game" value="501" checked><span>501</span></label><label><input type="radio" name="game" value="301"><span>301</span></label><label><input type="radio" name="game" value="701"><span>701</span></label><label><input type="radio" name="game" value="cricket"><span>Cricket</span></label><label><input type="radio" name="game" value="cutthroat"><span>Cut-Throat</span></label><label><input type="radio" name="game" value="shanghai"><span>Shanghai</span></label><label><input type="radio" name="game" value="halfit"><span>Half-It</span></label><label><input type="radio" name="game" value="killer"><span>Killer</span></label><label><input type="radio" name="game" value="custom"><span>Eigene</span></label></div>
+      <input type="number" id="customStart" min="21" max="9999" value="1001" class="hidden" inputmode="numeric" aria-label="Eigene Startpunktzahl">
       <p class="hint" id="gmodeDesc"></p>
-    </fieldset>
-    <fieldset class="x01only">
-      <legend>Spiel</legend>
-      <div class="seg" id="startSeg">
-        <label><input type="radio" name="start" value="301"><span>301</span></label>
-        <label><input type="radio" name="start" value="501" checked><span>501</span></label>
-        <label><input type="radio" name="start" value="701"><span>701</span></label>
-        <label><input type="radio" name="start" value="custom"><span>Eigene</span></label>
-      </div>
-      <input type="number" id="customStart" min="21" max="9999" value="1001" class="hidden" aria-label="Eigene Startpunktzahl">
-    </fieldset>
-    <fieldset class="x01only">
-      <legend>Check-out</legend>
-      <div class="seg">
-        <label><input type="radio" name="out" value="double" checked><span>Double Out</span></label>
-        <label><input type="radio" name="out" value="single"><span>Single Out</span></label>
-        <label><input type="radio" name="out" value="master"><span>Master Out</span></label>
-      </div>
-    </fieldset>
-    <fieldset class="x01only">
-      <legend>Check-in</legend>
-      <div class="seg">
-        <label><input type="radio" name="in" value="straight" checked><span>Straight In</span></label>
-        <label><input type="radio" name="in" value="double"><span>Double In</span></label>
-      </div>
-    </fieldset>
-    <fieldset class="row2">
-      <div class="stepper x01only"><span>Legs (First to)</span><div><button type="button" data-step="legs:-1" aria-label="Weniger Legs">−</button><input type="number" id="legs" min="1" max="21" value="3" inputmode="numeric"><button type="button" data-step="legs:1" aria-label="Mehr Legs">+</button></div></div>
-      <div class="stepper x01only"><span>Sets (0 = ohne)</span><div><button type="button" data-step="sets:-1" aria-label="Weniger Sets">−</button><input type="number" id="sets" min="0" max="13" value="0" inputmode="numeric"><button type="button" data-step="sets:1" aria-label="Mehr Sets">+</button></div></div>
-      <div class="span2"><span class="hint">Wer beginnt?</span><div class="chips" id="starterChips"></div></div>
-    </fieldset>
-    <fieldset>
-      <legend>Extras</legend>
-      <label class="check"><input type="checkbox" id="optCaller" checked> Ansager (Sprachausgabe)</label>
-      <label class="check x01only"><input type="checkbox" id="optAskDarts" checked> Beim Check-out fragen, wie viele Darts</label>
-      <label class="check"><input type="checkbox" id="optFx" checked> Effekte und Vibration (Bust, 180, Checkout)</label>
-      <label class="check x01only"><input type="checkbox" id="optAuto"> Mit Kamera-Autoscore starten</label>
-      <label class="check x01only"><input type="checkbox" id="optAutoConfirm" checked> Aufnahme automatisch bestätigen, wenn Darts gezogen werden</label>
-    </fieldset>
-    <div class="startbar">
-      <p id="setupSummary"></p>
-      <button type="submit" class="primary big">Spiel starten</button>
-    </div>
+      <div class="stepper x01only"><span>Legs zum Sieg</span><div><button type="button" data-step="legs:-1" aria-label="Weniger Legs">−</button><input type="number" id="legs" min="1" max="21" value="3" inputmode="numeric" aria-label="Legs"><button type="button" data-step="legs:1" aria-label="Mehr Legs">+</button></div></div>
+      <label class="setrow x01only hidden" id="autoRow"><span><b>Kameras zählen mit</b><small id="autoRowTxt"></small></span><input type="checkbox" class="sw" id="optAuto" checked></label>
+      <details class="fold" id="moreRules"><summary>Weitere Regeln <small id="rulesTxt"></small></summary>
+        <div class="x01only"><h3>Check-out</h3><div class="seg"><label><input type="radio" name="out" value="double" checked><span>Double Out</span></label><label><input type="radio" name="out" value="single"><span>Single Out</span></label><label><input type="radio" name="out" value="master"><span>Master Out</span></label></div></div>
+        <div class="x01only"><h3>Check-in</h3><div class="seg"><label><input type="radio" name="in" value="straight" checked><span>Straight In</span></label><label><input type="radio" name="in" value="double"><span>Double In</span></label></div></div>
+        <div class="stepper x01only"><span>Sets (0 = ohne)</span><div><button type="button" data-step="sets:-1" aria-label="Weniger Sets">−</button><input type="number" id="sets" min="0" max="13" value="0" inputmode="numeric" aria-label="Sets"><button type="button" data-step="sets:1" aria-label="Mehr Sets">+</button></div></div>
+        <div id="starterBox"><h3>Wer beginnt?</h3><div class="chips" id="starterChips"></div></div>
+      </details>
+    </section>
+    <div class="startbar"><p id="setupSummary"></p><button type="submit" class="primary big" id="setupGo">Spiel starten</button></div>
   </form>
 </main>
 
-<!-- ============ PLAYERS ============ -->
+<!-- ============ PROFIL ============ -->
 <main id="players" class="screen hidden">
-  <section class="hero"><h1>Spieler</h1><p class="sub">Jeder Account sammelt seine Spiele. Gespeichert wird auf diesem Gerät.</p></section>
-  <div class="row"><input id="newName" placeholder="Neuer Spielername" maxlength="18" aria-label="Neuer Spielername"><button id="createBtn" class="primary">Anlegen</button></div>
+  <section class="hero"><h1>Profil</h1></section>
   <div class="plist" id="plist"></div>
   <section id="pdetail"></section>
+  <div class="dashgrid">
+  <section class="card">
+    <h3>Einstellungen</h3>
+    <label class="setrow"><span><b>Ansager</b><small>Punkte und Restwerte werden vorgelesen</small></span><input type="checkbox" class="sw" id="optCaller"></label>
+    <label class="setrow"><span><b>Effekte und Vibration</b><small>bei 180, Checkout und Überwerfen</small></span><input type="checkbox" class="sw" id="optFx"></label>
+    <label class="setrow"><span><b>Kamera bestätigt selbst</b><small>Aufnahme zählt, sobald die Darts gezogen werden</small></span><input type="checkbox" class="sw" id="optAutoConfirm"></label>
+    <button id="navFull" class="ghost">Vollbild ein/aus</button>
+  </section>
   <section class="card backup">
     <h3>Sicherung</h3>
-    <p class="hint">Alle Spieler, Spiele und das Kamera-Modell als Datei sichern oder auf ein anderes Gerät übertragen. Beim Laden wird zusammengeführt: Was hier schon gespeichert ist, bleibt erhalten.</p>
+    <p class="hint">Alle Spieler, Spiele und das Kamera-Modell in einer Datei. Beim Laden wird zusammengeführt, nichts geht verloren.</p>
     <div class="actions"><button id="bkExport" class="ghost">Sicherung herunterladen</button><label class="ghost filebtn">Sicherung laden<input type="file" id="bkImport" accept=".json,application/json"></label></div>
-    <p class="hint" id="bkInfo"></p>
+    <p class="hint small" id="bkInfo"></p>
     <div id="bkUndo"></div>
   </section>
+  </div>
   <section class="card trash hidden" id="trashBox">
     <h3>Papierkorb</h3>
     <p class="hint">Gelöschte Spieler mit allen ihren Spielen. Hier holst du sie zurück.</p>
@@ -173,64 +137,49 @@
 
 <!-- ============ TRAINING ============ -->
 <main id="train" class="screen hidden">
-  <section class="hero"><h1>Training</h1><p class="sub">Einstufen, täglich gezielt üben und Pfade Stufe für Stufe freispielen. Alles landet im Spieler-Account.</p></section>
   <div id="trainSetup">
-    <div class="row"><label class="lbl">Spieler <select id="trainPlayer"></select></label><div id="trainBelt"></div></div>
-    <section class="tsec" id="trainToday"></section>
-    <section class="tsec"><h2>Trainingspfade</h2><p class="hint">Geführte Programme: Jede Stufe hat ein Ziel und schaltet die nächste frei.</p><div class="tpaths" id="trainPaths"></div></section>
-    <section class="tsec"><h2>Alle Übungen</h2><div id="tmodes"></div></section>
-    <div id="trainBest"></div>
+    <section class="hero split"><h1>Training</h1><div class="row"><div id="trainBelt"></div><select id="trainPlayer" aria-label="Spieler"></select></div></section>
+    <div class="subtabs" id="trainTabs" role="tablist"><button role="tab" data-tab="today">Heute</button><button role="tab" data-tab="paths">Pfade</button><button role="tab" data-tab="all">Alle Übungen</button></div>
+    <div data-pane="today"><section id="trainToday"></section><div id="trainBest"></div></div>
+    <div data-pane="paths"><div class="tpaths" id="trainPaths"></div></div>
+    <div data-pane="all"><div id="tmodes"></div></div>
   </div>
   <div id="trainRun" class="trainrun hidden"></div>
 </main>
 
 <!-- ============ GAME ============ -->
 <main id="game" class="screen hidden">
-  <section class="score" id="scoreboard"></section>
-  <section class="turnbar">
-    <div class="slots" id="slots"></div>
-    <div class="turnactions">
-      <button id="undoBtn" class="ghost" aria-label="Rückgängig">↶<span class="lbl"> Rückgängig</span></button>
-      <button id="tvBtn" class="ghost" title="Auf dem Fernseher zeigen">📺 TV</button>
-      <button id="sheetBtn" class="ghost">Verlauf</button>
-      <button id="statsBtn" class="ghost">Statistik</button>
-      <button id="quitBtn" class="door" aria-label="Spiel abbrechen" title="Spiel abbrechen"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-5"/><path d="M4 21V4.5a1 1 0 0 1 .8-1l7-1.4a1 1 0 0 1 1.2 1V21z"/><circle cx="10" cy="12" r=".9" fill="currentColor"/><path d="M2 21h20"/></svg></button>
+  <header class="gbar">
+    <button id="gameHome" class="ibtn" aria-label="Zur Startseite, Spiel bleibt gespeichert"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg></button>
+    <span class="ginfo" id="gameInfo"></span>
+    <button id="gameMore" class="ibtn" aria-label="Spielmenü" aria-haspopup="menu"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
+    <div id="gameMenu" class="morepanel hidden" role="menu">
+      <button id="sheetBtn" class="moreitem " role="menuitem"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><b>Spielverlauf</b></button><button id="statsBtn" class="moreitem " role="menuitem"><svg class="i" aria-hidden="true"><use href="#i-stats"/></svg><b>Statistik</b></button><button id="tvBtn" class="moreitem " role="menuitem"><svg class="i" aria-hidden="true"><use href="#i-tv"/></svg><b>Auf dem Fernseher zeigen</b></button><button id="callerBtn" class="moreitem " role="menuitem"><svg class="i" aria-hidden="true"><use href="#i-sound"/></svg><b>Ansager aus</b></button><button id="gameFull" class="moreitem " role="menuitem"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg><b>Vollbild</b></button><button id="quitBtn" class="moreitem bad" role="menuitem"><svg class="i" aria-hidden="true"><use href="#i-door"/></svg><b>Spiel beenden</b></button>
     </div>
-  </section>
+  </header>
+  <section class="score" id="scoreboard"></section>
+  <section class="turnbar"><div class="slots" id="slots"></div><button id="undoBtn" class="ibtn" aria-label="Rückgängig"><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg></button></section>
   <section class="inputs">
     <div class="tabs" role="tablist">
-      <button role="tab" data-mode="total" class="tab on">Summe</button>
       <button role="tab" data-mode="darts" class="tab">Einzeldarts</button>
       <button role="tab" data-mode="auto" class="tab">Autoscore</button>
     </div>
-    <div class="pane" id="pane-total">
-      <div class="keypadwrap">
-        <div class="display"><span id="typed">0</span><small id="typedHint"></small></div>
-        <div class="keypad" id="keypad"></div>
-        <div class="quick" id="quick"></div>
-      </div>
-    </div>
-    <div class="pane hidden" id="pane-darts">
-      <div class="mult" id="mult">
-        <button data-m="2">Double</button><button data-m="3">Triple</button>
-      </div>
+    <div class="pane" id="pane-darts">
+      <div class="mult" id="mult"><button data-m="2">Double</button><button data-m="3">Triple</button></div>
       <div class="nums" id="nums"></div>
-      <div class="bottom2">
-        <button id="dMiss" class="bmiss">Miss</button><button id="dBack" class="bback">↶ Zurück</button>
-      </div>
+      <div class="bottom2"><button id="dMiss" class="bmiss">Miss</button><button id="dBack" class="bback"><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg> Zurück</button></div>
     </div>
     <div class="pane hidden" id="pane-auto">
+      <div class="nocam"><svg class="i" aria-hidden="true"><use href="#i-cam"/></svg><h3>Noch keine Kamera verbunden</h3><p class="hint">Stell ein oder zwei Handys neben das Board, dann zählt die App deine Darts selbst.</p><button id="autoConnect" type="button" class="primary big">Kamera verbinden</button></div>
       <div class="autowrap">
+        <p class="autostatus" id="autoStatus"></p>
         <div class="camstrip" id="camStrip"></div>
-        <div class="autoside">
-          <p class="autostatus" id="autoStatus">Kamera nicht aktiv.</p>
-          <div class="autobtns">
-            <button id="autoConfirm" class="primary">Aufnahme bestätigen</button>
-            <button id="autoAdd" class="ghost">+ Dart fehlt</button>
-            <button id="autoClear" class="ghost">Darts gezogen</button>
-          </div>
-          <p class="hint">Tippe auf einen erkannten Dart, um ihn zu korrigieren. Jede Korrektur trainiert das Modell.</p>
+        <div class="autobtns">
+          <button id="autoConfirm" class="primary big">Aufnahme bestätigen</button>
+          <button id="autoAdd" class="ghost">Dart fehlt</button>
+          <button id="autoClear" class="ghost">Darts gezogen</button>
         </div>
+        <p class="hint small">Falsch erkannt? Tippe oben auf den Dart. Die App lernt daraus.</p>
       </div>
     </div>
   </section>
@@ -253,71 +202,67 @@
   <p class="calstep" id="onStatus"></p>
 </main>
 
-<!-- ============ CAMERAS ============ -->
+<!-- ============ VERBINDEN ============ -->
 <main id="cams" class="screen hidden">
-  <section class="hero"><h1>Kameras</h1><p class="sub">Am genauesten: zwei Handys links und rechts vom Board, das Tablet steuert. Mit dem Schalter „benutzen“ legst du fest, welche Kameras zählen.</p></section>
-  <div class="camgrid">
+  <section class="hero"><h1>Verbinden</h1></section>
+  <section class="pair" id="pairCard">
+    <div class="qrbig" id="qr"></div>
+    <div class="pairtxt">
+      <h2 id="pairTitle">Handy als Kamera</h2>
+      <ol id="pairSteps"><li>Code mit der Handy-Kamera scannen</li><li>Kamera erlauben</li><li>Handy quer neben das Board stellen, fertig</li></ol>
+      <p id="pairHint"></p>
+      <div class="actions"><button id="copyLink" class="light"><svg class="i" aria-hidden="true"><use href="#i-share"/></svg>Link senden</button><span class="codebox">Code <b id="pairCode"></b></span></div>
+    </div>
+  </section>
+  <section class="camgrid">
     <article class="camcard" id="cardremote">
-      <h2>Handy 1 · links <label class="use"><input type="checkbox" data-use="remote"> benutzen</label></h2>
-      <div class="vid"><video id="vRemote" playsinline muted></video><canvas class="ov" id="ovRemote"></canvas>
-        <div class="qr" id="qrBox"><div class="qrc" id="qr"></div><p>Mit Handy 1 scannen<br><b class="pcode"></b></p></div>
-      </div>
-      <div class="row">
-        <button id="copyLink" class="ghost">Link kopieren</button>
-        <button id="calRemote" class="ghost">Kalibrieren</button>
-      </div>
-      <div class="row"><span class="status" id="stRemote">wartet</span></div>
-      <p class="hint small" id="angRemote"></p>
+      <div class="camhead"><h3>Handy 1</h3><label class="use live">zählt mit<input type="checkbox" class="sw" data-use="remote"></label></div>
+      <div class="vid"><video id="vRemote" playsinline muted></video><canvas class="ov" id="ovRemote"></canvas><div class="qr" id="qrBox"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></div></div>
+      <span class="status" id="stRemote">nicht verbunden</span>
+      <p class="hint small live" id="angRemote"></p>
+      <div class="row"><button id="calRemote" class="ghost live">Kalibrieren</button></div>
     </article>
     <article class="camcard" id="cardremote2">
-      <h2>Handy 2 · rechts <label class="use"><input type="checkbox" data-use="remote2"> benutzen</label></h2>
-      <div class="vid"><video id="vRemote2" playsinline muted></video><canvas class="ov" id="ovRemote2"></canvas>
-        <div class="qr" id="qrBox2"><div class="qrc" id="qr2"></div><p>Mit Handy 2 scannen<br><b class="pcode"></b></p></div>
-      </div>
-      <div class="row">
-        <button id="copyLink2" class="ghost">Link kopieren</button>
-        <button id="calRemote2" class="ghost">Kalibrieren</button>
-      </div>
-      <div class="row"><span class="status" id="stRemote2">wartet</span></div>
-      <p class="hint small" id="angRemote2"></p>
+      <div class="camhead"><h3>Handy 2</h3><label class="use live">zählt mit<input type="checkbox" class="sw" data-use="remote2"></label></div>
+      <div class="vid"><video id="vRemote2" playsinline muted></video><canvas class="ov" id="ovRemote2"></canvas><div class="qr" id="qrBox2"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></div></div>
+      <span class="status" id="stRemote2">nicht verbunden</span>
+      <p class="hint small live" id="angRemote2"></p>
+      <div class="row"><button id="calRemote2" class="ghost live">Kalibrieren</button></div>
     </article>
     <article class="camcard" id="cardlocal">
-      <h2>Tablet-Kamera <label class="use"><input type="checkbox" data-use="local"> benutzen</label></h2>
-      <div class="vid"><video id="vLocal" playsinline muted></video><canvas class="ov" id="ovLocal"></canvas></div>
-      <div class="row">
-        <select id="camSelect" aria-label="Kamera wählen"></select>
-        <button id="camStart" class="primary">Starten</button>
-        <button id="camStop" class="ghost">Stopp</button>
-      </div>
-      <div class="row">
-        <button id="calLocal" class="ghost">Kalibrieren</button>
-        <span class="status" id="stLocal">aus</span>
-      </div>
-      <p class="hint small" id="angLocal"></p>
+      <div class="camhead"><h3>Dieses Gerät</h3><label class="use live">zählt mit<input type="checkbox" class="sw" data-use="local"></label></div>
+      <div class="vid"><video id="vLocal" playsinline muted></video><canvas class="ov" id="ovLocal"></canvas><div class="qr" id="qrLocal"><svg class="i" aria-hidden="true"><use href="#i-cam"/></svg></div></div>
+      <span class="status" id="stLocal">nicht verbunden</span>
+      <p class="hint small live" id="angLocal"></p>
+      <div class="row"><select id="camSelect" class="hidden" aria-label="Kamera wählen"></select><button id="camStart" class="ghost">Kamera einschalten</button><button id="camStop" class="ghost live">Ausschalten</button><button id="calLocal" class="ghost live">Kalibrieren</button></div>
     </article>
-  </div>
-  <p class="hint small">Kopplungs-Code <b id="pairCode"></b> · <button id="newCode" class="linkbtn">Neuen Code erzeugen</button> <span id="pairLink"></span></p>
-  <section class="tips">
-    <h2>So klappt die Erkennung</h2>
-    <ol>
-      <li>Kamera starten: Die App sucht die Scheibe selbst und kalibriert sich automatisch. Das ganze Board muss im Bild sein, die 20 oben.</li>
-      <li>Verrutscht das Tablet oder Handy, merkt die App das und justiert selbst nach. Du musst nicht neu kalibrieren.</li>
-      <li>Am genauesten: zwei Handys quer, links und rechts neben dem Board, eher flach von der Seite. Das ganze Board soll das Bild füllen. Nach dem Kalibrieren zeigt die App, ob der Winkel passt.</li>
-      <li>Gleichmäßiges Licht, möglichst ein Ring-Licht. Unter „KI-Training“ ein paar Runden werfen und Fehler antippen, dann lernt die Erkennung deinen Aufbau.</li>
-    </ol>
-    <label class="slider">Empfindlichkeit (wird automatisch angepasst)
-      <input type="range" id="sens" min="10" max="95" value="50"></label>
-    <p class="hint" id="camDebug"></p>
   </section>
+  <section class="ways more">
+    <button id="dTv"><svg class="i" aria-hidden="true"><use href="#i-tv"/></svg><b>Fernseher</b><small>Spielstand groß anzeigen</small></button>
+    <button id="dOnline"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg><b>Online-Duell</b><small>Freund per Link einladen</small></button>
+    <button id="navModel"><svg class="i" aria-hidden="true"><use href="#i-brain"/></svg><b>KI-Training</b><small>Erkennung verbessern</small></button>
+    <button id="byCode"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg><b>Code eingeben</b><small>dieses Gerät verbinden</small></button>
+  </section>
+  <details class="fold tips"><summary>Tipps und Feineinstellung</summary>
+    <ul>
+      <li>Das ganze Board soll das Bild füllen, die 20 oben. Die App findet die Scheibe selbst.</li>
+      <li>Am genauesten sind zwei Handys links und rechts, eher flach von der Seite.</li>
+      <li>Verrutscht eine Kamera, justiert die App selbst nach.</li>
+      <li>Gleichmäßiges Licht hilft, am besten ein Ringlicht.</li>
+    </ul>
+    <label class="slider">Empfindlichkeit (wird automatisch angepasst)<input type="range" id="sens" min="10" max="95" value="50"></label>
+    <button id="newCode" class="linkbtn">Neuen Kopplungs-Code erzeugen</button>
+    <p class="hint small" id="camDebug"></p>
+  </details>
 </main>
 
 <!-- ============ MODEL ============ -->
 <main id="model" class="screen hidden">
-  <section class="hero"><h1>KI-Training</h1><p class="sub" id="modelSub"></p></section>
+  <section class="hero"><button class="backlink" data-show="cams"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg>Verbinden</button><h1>KI-Training</h1><p class="sub" id="modelSub"></p></section>
   <section class="aitrain" id="aiBox">
     <div class="aihead">
       <div><h2 id="aiTitle">Trainiere die Erkennung</h2><p class="hint" id="aiHint"></p></div>
-      <button class="primary big" id="aiStart">▶ Training starten</button>
+      <button class="primary big" id="aiStart">Training starten</button>
     </div>
     <div class="aibody hidden" id="aiBody">
       <div class="aileft"><div class="aiboard" id="aiBoard"></div><div class="aicams" id="aiCams"></div></div>
@@ -326,7 +271,7 @@
         <p class="hint" id="aiTip"></p>
         <div class="aikeys hidden" id="aiKeys"></div>
         <div class="row"><button class="primary big" id="aiSave">Fertig geworfen</button><button class="ghost" id="aiStop">Beenden</button></div>
-        <button class="ghost hidden" id="aiDiag">📦 Diagnose-Daten speichern (Kamerabilder deiner Würfe)</button>
+        <button class="ghost hidden" id="aiDiag">Diagnose-Daten speichern (Kamerabilder deiner Würfe)</button>
         <div class="aistats" id="aiStats"></div>
       </div>
     </div>
@@ -341,9 +286,10 @@
     <p class="hint">Die App speichert zu jedem erkannten Pfeil die Kamerabilder und den Wert, der am Ende wirklich zählt. Im KI-Training immer, im Match, wenn der Schalter an ist. Korrigiere falsche Werte wie gewohnt. Tippst du dabei auf die Stelle im Board, wo der Pfeil steckt, sind die Daten am wertvollsten. Spieler und Statistiken liegen getrennt davon und sind nicht betroffen.</p>
     <label class="switchrow"><input type="checkbox" id="learnCollect"> Im Match mitlernen (Bilder sammeln)</label>
     <p class="learncount" id="learnCount">…</p>
-    <div class="row"><button class="primary" id="learnExport">📦 Lerndaten exportieren</button><button class="ghost" id="learnDelete">Exportierte löschen</button></div>
+    <div class="row"><button class="primary" id="learnExport">Lerndaten exportieren</button><button class="ghost" id="learnDelete">Exportierte löschen</button></div>
     <p class="hint small">Eine Datei enthält bis zu 250 Pfeile. Schick mir die Dateien, dann trainiere ich das Netz damit.</p>
   </section>
+  <details class="fold"><summary>Lernkurve und Modell verwalten</summary>
   <section class="curvebox"><h2>Lernkurve (je 20 Darts)</h2><div class="curve" id="mCurve"></div></section>
   <section class="curvebox"><h2>Kameras</h2><div id="mCams"></div></section>
   <div class="actions">
@@ -351,17 +297,17 @@
     <label class="ghost filebtn">Modell importieren<input type="file" id="mImport" accept="application/json,.json"></label>
     <button id="mReset" class="danger">Zurücksetzen</button>
   </div>
+  </details>
 </main>
 
 <!-- ============ PHONE CAMERA MODE ============ -->
 <main id="remote" class="screen hidden">
-  <section class="hero"><h1>Handy-Kamera</h1><p class="sub" id="rStatus">Starte Kamera …</p></section>
   <div class="vid big"><video id="vPhone" playsinline muted autoplay></video></div>
-  <div class="actions">
+  <div class="rbar">
+    <div><h1 id="rTitle">Kamera startet …</h1><p id="rStatus"></p></div>
     <button id="rStart" class="primary big">Kamera starten</button>
-    <button id="rFlip" class="ghost">Kamera wechseln</button>
+    <button id="rFlip" class="glass">Kamera wechseln</button>
   </div>
-  <p class="hint">Handy quer und fest neben das Board stellen, eher flach von der Seite. Das ganze Board soll das Bild füllen. Der Bildschirm bleibt an, solange diese Seite offen ist.</p>
 </main>
 
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="sheet" id="sheet"></div></div>
