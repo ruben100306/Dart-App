@@ -18,7 +18,7 @@ Dart-Scorer als Web-App (läuft im Browser auf Tablet, Handy und PC, auch als in
 - Spielverlauf (Scoresheet) im Spiel
 - X01: 301, 501, 701 oder eigene Startzahl, Double/Single/Master Out, Double In, Legs und Sets
 - 1-gegen-1-Ansicht mit riesigen Restpunkten, aktiver Spieler farbig hinterlegt
-- Eingabe als Summe (Ziffernblock, Schnellwerte, Tastatur) oder Dart für Dart (S/D/T, Board antippen)
+- Eingabe Dart für Dart (Single, Double, Triple) oder per Autoscore
 - Checkout-Wege live für die verbleibenden Darts, plus Alternative
 - Rückgängig (auch über Legs hinweg), Statistik: Average, First 9, 180er, Checkout-Quote, bestes Leg
 - KI-Bot mit 7 Stufen (Average ca. 30 bis 110), wirft wie ein echter Spieler mit Streuung

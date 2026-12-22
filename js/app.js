@@ -1,6 +1,6 @@
 import { boardSVG, svgPointToBoard, segmentAt, label, val, MISS, R, ORDER, segmentOdds, nearestInSegment, parseLabel } from './board.js';
 import { checkouts, minDarts } from './checkout.js';
-import { newMatch, replay, addVisit, undo, visitFromDarts, visitFromTotal, avg, avgF9, legAvg, setAvg } from './game.js';
+import { newMatch, replay, addVisit, undo, visitFromDarts, avg, avgF9, legAvg, setAvg } from './game.js';
 import { LEVELS, levelById, botDart } from './bot.js';
 import { Detector, calibrationMatrices, apply, CAL_TARGETS, findBoard, refineCalibration, fitFromTaps, viewAngle } from './vision.js';
 import { Learner } from './learn.js';
@@ -113,9 +113,9 @@ async function keepAwake() { try { if (!wakeLock) { wakeLock = await navigator.w
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (screen === 'game' || screen === 'remote')) keepAwake(); });
 
 // ---------- caller (speech) ----------
-let opts = { caller: true, autoConfirm: true, askDarts: true, fx: true, ...store.get('opts', {}) };
+let opts = { caller: true, autoConfirm: true, fx: true, ...store.get('opts', {}) };
 // app settings (profile screen), saved right away
-const OPT = { optCaller: 'caller', optFx: 'fx', optAskDarts: 'askDarts', optAutoConfirm: 'autoConfirm' };
+const OPT = { optCaller: 'caller', optFx: 'fx', optAutoConfirm: 'autoConfirm' };
 function syncOpts() { for (const [id, k] of Object.entries(OPT)) $(id).checked = opts[k] !== false; }
 for (const [id, k] of Object.entries(OPT)) $(id).onchange = (e) => { opts[k] = e.target.checked; store.set('opts', opts); };
 $('callerBtn').onclick = () => { opts.caller = !opts.caller; store.set('opts', opts); syncOpts(); toast(opts.caller ? 'Ansager an' : 'Ansager aus'); };
@@ -184,7 +184,7 @@ function renderDashboard() {
   const hm = heatmapSVG(s.hits, s.pts);
   $('dashBoard').innerHTML = hm.total
     ? `${hm.svg}<p class="hint center">Heatmap aus ${hm.total} Einzeldarts${hm.miss ? `, davon ${hm.miss} daneben` : ''}</p>`
-    : `${boardSVG({ cls: 'board deco' })}<p class="hint center">Gib im Spiel „Einzeldarts“ ein, dann siehst du hier, wo deine Darts landen.</p>`;
+    : `${boardSVG({ cls: 'board deco' })}<p class="hint center">Gib im Spiel Dart für Dart ein, dann siehst du hier, wo deine Darts landen.</p>`;
   // leaderboard + records
   const board = ps.map((p) => ({ p, s: summary(p.id) })).filter((x) => x.s.played).sort((a, b) => b.s.avg - a.s.avg);
   $('dashBoardList').innerHTML = board.length ? `<ol class="lead">${board.map((x, i) => `<li><span class="rank">${i + 1}</span><i class="av" style="background:${x.p.color}">${esc(x.p.name[0] || '?')}</i><b>${esc(x.p.name)}</b><span>${x.s.played} Spiele</span><em>${fmt(x.s.avg, 2)}</em></li>`).join('')}</ol>` : '<p class="hint">Leg Accounts an und spiel ein paar Runden.</p>';
@@ -231,7 +231,7 @@ function renderDeep() {
     <div class="dashgrid">
       <article class="card"><h3>Checkout-Quote nach Rest</h3>${[['2–40', d.co[0]], ['41–100', d.co[1]], ['101–170', d.co[2]]].map(([l, x]) => `<div class="qrow"><span>${l}</span>${bar(x.hits, x.tries)}<em>${pct(x.hits, x.tries)}</em><small>${x.hits}/${x.tries}</small></div>`).join('')}
         <h3>Aufnahmen</h3>${[['60–99', d.dist.s60], ['100–139', d.dist.s100], ['140–179', d.dist.s140], ['180', d.dist.s180]].map(([l, n]) => `<div class="qrow"><span>${l}</span>${bar(n, d.dist.v)}<em>${n}</em><small>${pct(n, d.dist.v)}</small></div>`).join('')}</article>
-      <article class="card"><h3>Quote pro Doppel</h3>${dbl.length ? dbl.map(([k, x]) => `<div class="qrow"><span>${k}</span>${bar(x.hits, x.tries)}<em>${pct(x.hits, x.tries)}</em><small>${x.hits}/${x.tries}</small></div>`).join('') : '<p class="hint">Braucht Eingabe Dart für Dart („Einzeldarts“) und mindestens 3 Würfe auf ein Doppel.</p>'}</article>
+      <article class="card"><h3>Quote pro Doppel</h3>${dbl.length ? dbl.map(([k, x]) => `<div class="qrow"><span>${k}</span>${bar(x.hits, x.tries)}<em>${pct(x.hits, x.tries)}</em><small>${x.hits}/${x.tries}</small></div>`).join('') : '<p class="hint">Braucht Eingabe Dart für Dart und mindestens 3 Würfe auf ein Doppel.</p>'}</article>
     </div>`;
   const pr = partyResults().filter((r) => r.players.some((p) => p.pid === pid));
   if (pr.length) {
@@ -382,7 +382,7 @@ $('setup').addEventListener('submit', (e) => {
     return startParty(gmode(), sl.map((s, i) => ({ name: slotName(s, i), pid: s.type === 'profile' ? s.pid : null, bot: s.type === 'bot' ? s.level : null })), starterSel);
   }
   // connected cameras count by themselves; without a camera the autoscore tab would be a dead end
-  if (activeCams().length && $('optAuto').checked) mode = 'auto'; else if (mode === 'auto') mode = 'total';
+  if (activeCams().length && $('optAuto').checked) mode = 'auto'; else if (mode === 'auto') mode = 'darts';
   if (slots.some((x) => x.type === 'online')) return startOnlineHost(cfg, slots[0]);
   startMatch(cfg, slots);
 });
@@ -398,7 +398,7 @@ function startMatch(cfg, sl) {
     start: cfg.start, out: cfg.out, in: cfg.in, legs: cfg.legs, sets: cfg.sets, firstStarter: starter,
     players: sl.map((s, i) => ({ name: slotName(s, i), pid: s.type === 'profile' ? s.pid : null, bot: s.type === 'bot' ? s.level : null })),
   });
-  turn = []; typed = '';
+  turn = [];
   saveMatch();
   setMode(mode);
   show('game');
@@ -436,7 +436,7 @@ function renderPlayers() {
     <button class="ghost" id="pdRename">Umbenennen</button><button class="danger" id="pdDel">Löschen</button></div>
     <div class="kpis">${kpiHtml(s)}</div>
     <div class="dashgrid">
-      <article class="card"><h3>Heatmap</h3>${hm.total ? hm.svg + `<p class="hint center">${hm.total} Einzeldarts${hm.miss ? ` · ${hm.miss} daneben` : ''}${s.pts.length ? ' · weiße Punkte = genau getippte Treffer' : ''}</p>` : '<p class="hint">Die Heatmap braucht Dart-für-Dart-Eingaben („Einzeldarts“, Board antippen oder Autoscore).</p>'}
+      <article class="card"><h3>Heatmap</h3>${hm.total ? hm.svg + `<p class="hint center">${hm.total} Einzeldarts${hm.miss ? ` · ${hm.miss} daneben` : ''}${s.pts.length ? ' · weiße Punkte = genau getippte Treffer' : ''}</p>` : '<p class="hint">Die Heatmap braucht Dart-für-Dart-Eingaben (Einzeldarts oder Autoscore).</p>'}
         ${hm.total ? `<div class="tophits">${Object.entries(s.hits).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([l, c]) => `<span>${l} <b>${Math.round((c / hm.total) * 100)}%</b></span>`).join('')}</div>` : ''}</article>
       <article class="card"><h3>Average-Verlauf</h3><div class="trend" id="pdTrend"></div>
         <h3>Training-Bestwerte</h3><div class="recs"><div><span>Around the Clock</span><b>${atc ?? '–'}</b><small>Darts</small></div><div><span>Bob's 27</span><b>${bobs ?? '–'}</b><small>Punkte</small></div><div><span>Checkout-Training</span><b>${co != null ? co + ' %' : '–'}</b><small>Quote</small></div></div></article>
@@ -467,8 +467,7 @@ initTrainUI({ $, esc, fmtDate, store, say, keepAwake, modal, closeModal, toast,
 let match = store.get('match', null);
 let st = match ? replay(match) : null;
 let turn = []; // current visit darts: {throw, pos?, obs?, corrected?, source}
-let typed = '';
-let mode = store.get('mode', 'total');
+let mode = store.get('mode', 'darts') === 'auto' ? 'auto' : 'darts'; // older versions also stored 'total'
 let mult = 1;
 let botBusy = false;
 function saveMatch() { store.set('match', match); }
@@ -512,7 +511,6 @@ function render() {
   }).join('');
   $('gameInfo').textContent = `${S.start} · ${S.out === 'double' ? 'Double Out' : S.out === 'master' ? 'Master Out' : 'Single Out'} · Leg ${st.legIdx + 1} · ${S.sets ? `First to ${S.sets} Sets` : `First to ${S.legs}`}`;
   renderSlots(tv);
-  renderTyped();
   $('undoBtn').disabled = botBusy || (!turn.length && !match.legs.some((l) => l.visits.length));
   document.querySelectorAll('.inputs .pane button').forEach((b) => (b.disabled = isBotTurn()));
   renderAutoStatus();
@@ -550,59 +548,12 @@ $('slots').onclick = async (e) => {
 function setMode(m) {
   mode = m; store.set('mode', m);
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.mode === m));
-  ['total', 'darts', 'auto'].forEach((x) => $('pane-' + x).classList.toggle('hidden', x !== m));
-  if (m === 'total' && turn.length && !isBotTurn()) { turn = []; }
+  $('pane-darts').classList.toggle('hidden', m !== 'darts'); $('pane-auto').classList.toggle('hidden', m !== 'auto');
+  $('undoBtn').classList.toggle('hidden', m === 'darts'); // the pad has its own back button
   if (m === 'auto') { ensureDetecting(); }
   render();
 }
 document.querySelectorAll('.tab').forEach((t) => (t.onclick = () => setMode(t.dataset.mode)));
-
-// ----- total keypad -----
-const QUICK = [26, 41, 45, 60, 81, 85, 95, 100, 140, 180];
-$('keypad').innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('') + `<button data-k="bk" class="bk">⌫</button><button data-k="0">0</button><button data-k="ok" class="ok">OK</button>`;
-$('quick').innerHTML = QUICK.map((n) => `<button data-q="${n}" class="${n === 180 ? 'gold' : n >= 100 ? 'ton' : ''}">${n}</button>`).join('') + `<button class="co hidden" data-q="rest"></button>`;
-$('keypad').onclick = (e) => { const b = e.target.closest('button'); if (b) key(b.dataset.k); };
-$('quick').onclick = (e) => {
-  const b = e.target.closest('button'); if (!b || isBotTurn()) return;
-  submitTotal(b.dataset.q === 'rest' ? curPlayer().rest : +b.dataset.q);
-};
-function key(k) {
-  if (isBotTurn() || !match || st.over) return;
-  if (k === 'bk') typed = typed.slice(0, -1);
-  else if (k === 'ok') return submitTotal(parseInt(typed || '0', 10));
-  else if (typed.length < 3) typed = (typed + k).replace(/^0+(?=\d)/, '');
-  renderTyped();
-}
-function renderTyped(err) {
-  $('typed').textContent = typed || '0';
-  document.querySelector('#keypad .ok').textContent = typed ? 'OK' : 'No Score';
-  const co = document.querySelector('#quick .co'), rest = match && !st.over ? curPlayer().rest : 0;
-  const can = rest > 0 && !isBotTurn() && minDarts(rest, st.settings.out) > 0;
-  co.classList.toggle('hidden', !can); if (can) co.textContent = `${rest} gecheckt`;
-  const d = $('typed').parentElement;
-  d.classList.toggle('err', !!err);
-  $('typedHint').textContent = err || (match && !st.over ? `${curPlayer().name} wirft · Rest ${curPlayer().rest}` : '');
-}
-async function submitTotal(total) {
-  if (!match || st.over || isBotTurn()) return;
-  let v = visitFromTotal(st, total);
-  if (v.error) { renderTyped(v.error); return; }
-  if (v.finish && v.minDarts < 3 && opts.askDarts !== false) {
-    const n = await askDarts(v.minDarts);
-    if (!n) return;
-    v = visitFromTotal(st, total, n);
-  }
-  typed = '';
-  commitVisit(v);
-}
-function askDarts(min) {
-  return new Promise((res) => {
-    const opts2 = [1, 2, 3].filter((n) => n >= min);
-    modal(`<h2>Check-out!</h2><p>Mit wie vielen Darts gecheckt?</p><div class="choice">${opts2.map((n) => `<button class="primary" data-n="${n}">${n}</button>`).join('')}</div><div class="actions"><button class="ghost" data-n="0">Abbrechen</button></div>`, (el) => {
-      el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; closeModal(); res(+b.dataset.n); };
-    });
-  });
-}
 
 // ----- per-dart input: 20 numbers + 25, Double/Triple toggles, Miss, Back -----
 function renderNums() {
@@ -700,10 +651,6 @@ $('undoBtn').onclick = () => {
 document.addEventListener('keydown', (e) => {
   if (screen !== 'game' || !$('modal').classList.contains('hidden') || e.target.matches('input,select,textarea')) return;
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); return $('undoBtn').click(); }
-  if (mode !== 'total') return;
-  if (/^\d$/.test(e.key)) key(e.key);
-  else if (e.key === 'Backspace') key('bk');
-  else if (e.key === 'Enter') key('ok');
 });
 
 // ----- bot -----
@@ -1621,7 +1568,7 @@ function onlineMsg(m, ctx) {
     });
     match.online = { role: 'host', code: ctx.code };
     st = replay(match);
-    turn = []; remoteTurn = []; typed = ''; saveMatch();
+    turn = []; remoteTurn = []; saveMatch();
     netSend({ t: 'start', match: guestView(match) });
     closeModal(); show('game');
     say(`Online-Spiel gegen ${m.name}. Game on.`);
@@ -1797,10 +1744,8 @@ window.dartDebug = { camLog, cams, trackCam, ai, learner, finalizeGroup, setMode
 // =====================================================================
 // BOOT
 // =====================================================================
-renderNums();
+renderNums(); setMode(mode);
 $('tvBoard').innerHTML = boardSVG();
-document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.mode === mode));
-['total', 'darts', 'auto'].forEach((x) => $('pane-' + x).classList.toggle('hidden', x !== mode));
 renderCamStrip();
 if (params.get('cam')) remoteMode(clean(params.get('cam')));
 else if (params.get('tv')) tvRemoteMode(clean(params.get('tv')));

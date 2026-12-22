@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Dartapp</title>
-<meta name="claude:search" content="Dart-Scorer für 301 und 501 im 1-gegen-1 mit großen Restpunkten, Checkout-Wegen, Statistik und KI-Gegner in sieben Stufen. Punkte tippt man als Summe oder Dart für Dart ein. Dunkelblaue Tablet-Ansicht mit kräftigen Farbflächen, mit Kamera-Autoscore, der aus Korrekturen lernt.">
+<meta name="claude:search" content="Dart-Scorer für 301 und 501 im 1-gegen-1 mit großen Restpunkten, Checkout-Wegen, Statistik und KI-Gegner in sieben Stufen. Punkte tippt man Dart für Dart ein. Dunkelblaue Tablet-Ansicht mit kräftigen Farbflächen, mit Kamera-Autoscore, der aus Korrekturen lernt.">
 <meta name="description" content="Dart-Scorer für 501/301 mit 1-gegen-1-Ansicht, Checkout-Wegen, KI-Bot und Kamera-Autoscore, der aus Korrekturen lernt.">
 <meta name="theme-color" content="#050b1f">
 <link rel="manifest" href="manifest.json">
@@ -117,7 +117,6 @@
     <h3>Einstellungen</h3>
     <label class="setrow"><span><b>Ansager</b><small>Punkte und Restwerte werden vorgelesen</small></span><input type="checkbox" class="sw" id="optCaller"></label>
     <label class="setrow"><span><b>Effekte und Vibration</b><small>bei 180, Checkout und Überwerfen</small></span><input type="checkbox" class="sw" id="optFx"></label>
-    <label class="setrow"><span><b>Darts beim Checkout abfragen</b><small>für eine genaue Statistik bei Summen-Eingabe</small></span><input type="checkbox" class="sw" id="optAskDarts"></label>
     <label class="setrow"><span><b>Kamera bestätigt selbst</b><small>Aufnahme zählt, sobald die Darts gezogen werden</small></span><input type="checkbox" class="sw" id="optAutoConfirm"></label>
     <button id="navFull" class="ghost">Vollbild ein/aus</button>
   </section>
@@ -162,18 +161,10 @@
   <section class="turnbar"><div class="slots" id="slots"></div><button id="undoBtn" class="ibtn" aria-label="Rückgängig"><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg></button></section>
   <section class="inputs">
     <div class="tabs" role="tablist">
-      <button role="tab" data-mode="total" class="tab on">Summe</button>
       <button role="tab" data-mode="darts" class="tab">Einzeldarts</button>
       <button role="tab" data-mode="auto" class="tab">Autoscore</button>
     </div>
-    <div class="pane" id="pane-total">
-      <div class="keypadwrap">
-        <div class="display"><span id="typed">0</span><small id="typedHint"></small></div>
-        <div class="quick" id="quick"></div>
-        <div class="keypad" id="keypad"></div>
-      </div>
-    </div>
-    <div class="pane hidden" id="pane-darts">
+    <div class="pane" id="pane-darts">
       <div class="mult" id="mult"><button data-m="2">Double</button><button data-m="3">Triple</button></div>
       <div class="nums" id="nums"></div>
       <div class="bottom2"><button id="dMiss" class="bmiss">Miss</button><button id="dBack" class="bback"><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg> Zurück</button></div>
